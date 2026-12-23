@@ -1,6 +1,10 @@
 # lsm-guard
 
-**Status: experimental. It builds, but it has not been tested on a real host yet.**
+**Status: experimental, no long-term use yet.** On 2026-12-24 `make test`
+passed in `watch` and in `block` mode on Rocky Linux 10.3
+(6.12.0-264.27.1.el10_3) and Debian 13 (6.12.122+deb13-amd64). On Debian the
+unprivileged `perf` check was skipped: the system refuses it by itself. The
+tests try the operations; no exploit has been run against lsm-guard.
 
 A small BPF LSM program that narrows the kernel surface reachable from
 containers and unprivileged users. Each target can be `off`, `watch` (report
@@ -38,7 +42,12 @@ make uninstall
 ```
 
 Needs `bpf` in `/sys/kernel/security/lsm` and `/sys/kernel/btf/vmlinux`
-(Rocky/RHEL 10 and Debian 13 have both).
+(Rocky Linux 10 and Debian 13 have both).
+
+`make install` installs clang and bpftool in order to build. To keep them off
+a host, build elsewhere and copy the directory with the `lsm-guard` binary in
+it; `make install` then skips the build. The binary tested on Debian 13 was
+built on Rocky Linux 10.
 
 ## Limits
 
