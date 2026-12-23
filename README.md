@@ -3,8 +3,9 @@
 **Status: experimental, no long-term use yet.** On 2026-12-24 `make test`
 passed in `watch` and in `block` mode on Rocky Linux 10.3
 (6.12.0-264.27.1.el10_3) and Debian 13 (6.12.122+deb13-amd64). On Debian the
-unprivileged `perf` check was skipped: the system refuses it by itself. The
-tests try the operations; no exploit has been run against lsm-guard.
+unprivileged `perf` check was skipped: the system refuses it by itself. It also
+passed on 6.12.0-264.29.1.el10_3, in both modes. The tests try the operations; no
+exploit has been run against lsm-guard.
 
 A small BPF LSM program that narrows the kernel surface reachable from
 containers and unprivileged users. Each target can be `off`, `watch` (report
@@ -19,16 +20,126 @@ recreating them.
 
 "Container" means a process in a PID namespace of its own.
 
-## Why
+## CVEs it is meant for
 
-- **perf**: CVE-2026-157519 lets any local user test the contents of kernel
-  memory, even with `kernel.perf_event_paranoid=2`. On Rocky Linux 10
-  (6.12.0-264.27.1.el10_3) setting it to 3 or 4 changes nothing: that level is
-  a Debian/Ubuntu patch. Upstream fixes are in 6.12.123, 6.18.69 and 7.3.10.
-- **userns**: root in a container has few capabilities, but gets all of them
-  back inside a user namespace it creates, and with them much kernel code that
-  rarely sees hostile input.
-- **module**: the same step makes the host load modules it never needed.
+No exploit was run for any of these. "What lsm-guard does" follows from what the
+attack needs, and from tests that those operations are refused.
+
+### CVE-2026-157519 (perf)
+
+- **What perf is for**: measuring the performance of programs and of the kernel.
+  Servers rarely need it in daily operation.
+- **Who can attack**: unprivileged users on the host. Users in a container only
+  if its seccomp profile allows `perf_event_open()`; podman's default does not.
+- **How**: by giving a perf filter a kernel address and inferring from the event
+  count what is stored there. No module has to be loaded.
+- **Possible damage**: the contents of kernel memory can be tested at addresses
+  of the attacker's choice, which may include keys and other secrets. Nothing can
+  be written.
+- **Severity**: no official score yet. We treat it as high.
+- **Affected, as of 2026-12-24**: Linux 5.3 and later. Rocky Linux 10: not fixed.
+  Debian 12 and 13: not fixed, but the default `kernel.perf_event_paranoid=3`
+  refuses unprivileged users.
+- **Official measure**: update to 6.12.123, 6.18.69, 7.3.10 or later. No
+  workaround is given.
+- **Other measures**: on Debian, keep `kernel.perf_event_paranoid` at 3. On Rocky
+  Linux 10 there is none we know of: 2 does not stop the attack, and 3 and 4
+  change nothing, because those levels are a Debian/Ubuntu patch.
+- **What lsm-guard does**: `make set PERF=block` refuses `perf_event_open()` to
+  everyone except root on the host.
+- **Side effects**: the `perf` command and profilers that use it stop working for
+  unprivileged users and in containers. Root on the host can still use them.
+
+### CVE-2026-146388 (tun)
+
+- **What tun is for**: virtual network devices, used by VPNs (OpenVPN,
+  Tailscale), virtual machines and the network of rootless containers.
+- **Who can attack**: unprivileged users on the host, and root and other users in
+  a container that has `/dev/net/tun`. Both must be able to create a user
+  namespace.
+- **How**: by getting network administrator rights inside a namespace, and using
+  `tun` together with `nfnetlink_queue` so that freed memory is read.
+- **Possible damage**: any kernel memory can be read, 8 bytes at a time, which may
+  include keys and other secrets.
+- **Severity**: SUSE rates it moderate (CVSS 4.7).
+- **Affected, as of 2026-12-24**: Linux 3.6 and later. Rocky Linux 10, Debian 12
+  and Debian 13: not fixed.
+- **Official measure**: update to 6.1.196, 6.6.166, 6.12.123, 6.18.69, 7.3.10 or
+  later. Series before 7.1 were reported to need a further fix that is not
+  released yet. No workaround is given.
+- **Other measures**: if nothing needs tun, keep it from being loaded:
+  `echo 'install tun /bin/false' > /etc/modprobe.d/tun-block.conf`. This covers
+  users on the host as well. If tun is loaded already, unload it or reboot.
+  **Recommended over lsm-guard here.** VPNs, virtual machines and rootless
+  containers may stop working.
+- **What lsm-guard does**: `make set USERNS=block` keeps containers from getting
+  those rights through a new user namespace. `make set MODULE=block` keeps
+  containers from causing `tun` to be loaded, and has no effect if it is loaded
+  already. **Neither stops users on the host.**
+- **Side effects**: see [Side effects of USERNS and MODULE](#side-effects-of-userns-and-module).
+
+### CVE-2026-157655 (ip6_gre), CVE-2026-157656 (ip_gre)
+
+- **What GRE is for**: tunnels between networks, for example between sites. Most
+  servers do not use it.
+- **Who can attack**: unprivileged users on the host, and root and other users in
+  a container. Both must be able to create a user namespace.
+- **How**: by creating a GRE tunnel inside a namespace, which loads the module,
+  and reading stale data left in the packets it sends.
+- **Possible damage**: about a dozen bytes that happen to be left in kernel memory
+  can be read. The attacker cannot choose which.
+- **Severity**: no official score yet. We treat it as low.
+- **Affected, as of 2026-12-24**: `ip6_gre` in Linux 3.7 and later, `ip_gre` in
+  2.6.12 and later. Rocky Linux 10, Debian 12 and Debian 13: not fixed.
+- **Official measure**: update to 6.1.196, 6.6.166, 6.12.123, 6.18.69, 7.3.10 or
+  later. No workaround is given.
+- **Other measures**: if nothing needs GRE, put `install ip_gre /bin/false` and
+  `install ip6_gre /bin/false` in a file in `/etc/modprobe.d`. This covers users
+  on the host as well, which was tested on Rocky Linux 10. GRE tunnels stop working.
+- **What lsm-guard does**: the same two settings as for tun. With `MODULE=block`,
+  creating a GRE device from a container was refused in a test. If the module was
+  loaded already, or for an unprivileged user on the host, it was not.
+- **Side effects**: see below.
+
+"Not fixed" for Rocky Linux 10 means that the changelog of
+6.12.0-264.29.1.el10_3 does not mention the CVE. Other distributions were not
+checked.
+
+### Side effects of USERNS and MODULE
+
+- **`USERNS=block`**: in containers, browser sandboxes and container tools such as
+  podman may stop working. In one Rocky Linux 10 container, postfix restarted and
+  delivered local mail, and the container restarted without failed services.
+  Whether services lose some of their isolation **was not checked**.
+- **`MODULE=block`**: a feature may stop working if a container is the first to
+  need its module. Load the module on the host beforehand to allow it.
+
+## Recommended settings
+
+1. **Update the kernel** when your distribution has the fixes. The rest is for the
+   time until then, and for what is not known yet.
+2. **Keep modules you do not need from being loaded**, with modprobe.d rather than
+   lsm-guard: it covers users on the host as well, and works without a service
+   running. If this prints nothing, none of them is loaded now:
+
+   ```
+   grep -E '^(tun|ip_gre|ip6_gre) ' /proc/modules
+   ```
+
+   Then, if you use no VPN, virtual machines, rootless containers or GRE tunnels:
+
+   ```
+   printf 'install %s /bin/false\n' tun ip_gre ip6_gre > /etc/modprobe.d/unused-net.conf
+   ```
+
+3. **lsm-guard**: leave everything on `watch` for a day or two, look at
+   `make summary`, then
+
+   | Setting | Why |
+   |---|---|
+   | `PERF=block` | on Rocky Linux 10 we know of no other setting that does the same |
+   | `MODULE=block` | containers rarely need to load a module; buys time against bugs not known yet |
+   | `USERNS=watch` | side effects are not fully known. Consider `block` where tun has to stay loaded and containers are not trusted |
 
 ## Use (as root on the host)
 
@@ -40,6 +151,18 @@ make set PERF=block       # then decide, one target at a time
 make set PERF=watch       # and back
 make uninstall
 ```
+
+### Reading the summary
+
+- Lines are counted whole; only the pid is left out. `blocked` comes first and
+  `seen userns` last.
+- systemd in a container shows up under `userns` in normal use, as uid 0 with a
+  name in parentheses such as `comm=(postfix)`: it makes a user namespace for some
+  services when it starts them.
+- **A name proves nothing.** Any program can call itself `(postfix)`, and root in a
+  container can produce exactly the same line. Another uid, or a name without
+  parentheses such as `unshare`, deserves a look.
+- `make test` leaves lines too: `python3` and `unshare`, with the host's name.
 
 Needs `bpf` in `/sys/kernel/security/lsm` and `/sys/kernel/btf/vmlinux`
 (Rocky Linux 10 and Debian 13 have both).
