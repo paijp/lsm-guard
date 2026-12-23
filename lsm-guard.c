@@ -1,0 +1,142 @@
+// SPDX-License-Identifier: GPL-2.0
+// lsm-guard loader: attach the BPF LSM programs and log each hit to stdout
+// (the journal, under systemd).
+//
+//   lsm-guard perf=MODE userns=MODE module=MODE      MODE: off | watch | block
+//
+// The programs stay attached only while this process runs.
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+#include <sys/types.h>
+#include <bpf/libbpf.h>
+#include "lsm-guard.h"
+#include "lsm-guard.skel.h"
+
+#define READY "/run/lsm-guard.ready"
+
+static const char *const targets[T_MAX] = { "perf", "userns", "module" };
+static const char *const modes[] = { "off", "watch", "block" };
+static volatile sig_atomic_t stop;
+
+static void on_signal(int sig) { (void)sig; stop = 1; }
+
+/* the caller chooses these strings: keep one word of plain ASCII */
+static const char *clean(char *s, size_t size)
+{
+	size_t i;
+
+	s[size - 1] = 0;
+	for (i = 0; s[i]; i++)
+		if (s[i] <= ' ' || s[i] >= 127 || s[i] == '=')
+			s[i] = '?';
+	return s[0] ? s : "-";
+}
+
+static int on_event(void *ctx, void *data, size_t len)
+{
+	struct lg_event e;
+
+	(void)ctx;
+	if (len < sizeof(e))
+		return 0;
+	memcpy(&e, data, sizeof(e));
+	if (e.target >= T_MAX)
+		return 0;
+	printf("LSM-GUARD %s %s from=%s host=%s uid=%u pid=%u comm=%s",
+	       e.refused ? "blocked" : "seen", targets[e.target],
+	       e.container ? "container" : "host", clean(e.host, sizeof(e.host)),
+	       e.uid, e.pid, clean(e.comm, sizeof(e.comm)));
+	if (e.target == T_MODULE)
+		printf(" module=%s", clean(e.arg, sizeof(e.arg)));
+	putchar('\n');
+	return 0;
+}
+
+static int parse(int argc, char **argv, int *mode)
+{
+	int i, t, m;
+
+	for (i = 1; i < argc; i++) {
+		char *eq = strchr(argv[i], '=');
+
+		if (!eq)
+			return -1;
+		*eq = 0;
+		for (t = 0; t < T_MAX && strcmp(argv[i], targets[t]); t++)
+			;
+		for (m = 0; m < 3 && strcmp(eq + 1, modes[m]); m++)
+			;
+		if (t == T_MAX || m == 3)
+			return -1;
+		mode[t] = m;
+	}
+	return argc > 1 ? 0 : -1;
+}
+
+int main(int argc, char **argv)
+{
+	struct lsm_guard_bpf *skel;
+	struct ring_buffer *rb = NULL;
+	int mode[T_MAX] = { M_OFF, M_OFF, M_OFF };
+	unsigned long long told = 0;
+	int err, i;
+
+	if (parse(argc, argv, mode)) {
+		fprintf(stderr, "usage: lsm-guard perf=MODE userns=MODE module=MODE  (off|watch|block)\n");
+		return 2;
+	}
+	setvbuf(stdout, NULL, _IOLBF, 0);
+	signal(SIGINT, on_signal);
+	signal(SIGTERM, on_signal);
+	unlink(READY);
+
+	skel = lsm_guard_bpf__open();
+	if (!skel) {
+		fprintf(stderr, "open failed: %s\n", strerror(errno));
+		return 1;
+	}
+	for (i = 0; i < T_MAX; i++)
+		skel->rodata->mode[i] = mode[i];
+	bpf_program__set_autoload(skel->progs.on_perf, mode[T_PERF] != M_OFF);
+	bpf_program__set_autoload(skel->progs.on_userns, mode[T_USERNS] != M_OFF);
+	bpf_program__set_autoload(skel->progs.on_module, mode[T_MODULE] != M_OFF);
+	err = lsm_guard_bpf__load(skel);
+	if (!err)
+		err = lsm_guard_bpf__attach(skel);
+	if (err) {
+		fprintf(stderr, "load/attach failed: %d (is 'bpf' in /sys/kernel/security/lsm?)\n", err);
+		goto out;
+	}
+	rb = ring_buffer__new(bpf_map__fd(skel->maps.events), on_event, NULL, NULL);
+	if (!rb) {
+		err = -errno;
+		fprintf(stderr, "ring buffer failed: %s\n", strerror(errno));
+		goto out;
+	}
+	printf("LSM-GUARD started perf=%s userns=%s module=%s\n",
+	       modes[mode[T_PERF]], modes[mode[T_USERNS]], modes[mode[T_MODULE]]);
+	close(open(READY, O_WRONLY | O_CREAT | O_TRUNC, 0644));
+
+	while (!stop) {
+		err = ring_buffer__poll(rb, 1000);
+		if (err < 0 && err != -EINTR) {
+			fprintf(stderr, "poll failed: %d\n", err);
+			break;
+		}
+		err = 0;
+		if (skel->bss->dropped != told) {
+			printf("LSM-GUARD unreported=%llu (too many hits)\n",
+			       (unsigned long long)skel->bss->dropped - told);
+			told = skel->bss->dropped;
+		}
+	}
+out:
+	unlink(READY);
+	ring_buffer__free(rb);
+	lsm_guard_bpf__destroy(skel);
+	return err ? 1 : 0;
+}

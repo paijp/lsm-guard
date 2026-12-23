@@ -1,0 +1,39 @@
+#!/bin/sh
+# Try each target harmlessly and compare with what the running mode should do.
+# No module is really loaded: the name asked for does not exist.
+set -u
+cd "$(dirname "$0")" || exit 1
+[ -e /run/lsm-guard.ready ] || { echo "lsm-guard is not running"; exit 1; }
+m() { tr '\0' '\n' <"/proc/$(systemctl show -p MainPID --value lsm-guard)/cmdline" | sed -n "s/^$1=//p"; }
+bad=0
+# check <what> <want: allowed|refused> <command...>
+check() {
+	what=$1 want=$2; shift 2
+	if "$@" >/dev/null 2>&1; then got=allowed; else got=refused; fi
+	[ "$got" = "$want" ] && r=OK || { r=FAIL; bad=1; }
+	printf '%-4s %-34s %s (want %s)\n' "$r" "$what" "$got" "$want"
+}
+want() { [ "$(m "$1")" = block ] && echo refused || echo allowed; }
+ct() { unshare --pid --fork --mount-proc "$@"; }	# stands in for a container
+PERF="python3 $PWD/selftest-perf.py"
+cp selftest-perf.py /run/lsm-guard-perf.py && chmod 644 /run/lsm-guard-perf.py && PERF="python3 /run/lsm-guard-perf.py"
+check "perf, host root" allowed $PERF
+check "perf, host user" "$(want perf)" runuser -u nobody -- $PERF
+check "perf, container root" "$(want perf)" ct $PERF
+check "userns, host root" allowed unshare -U true
+check "userns, host user" allowed runuser -u nobody -- unshare -U true
+check "userns, container root" "$(want userns)" ct unshare -U true
+rm -f /run/lsm-guard-perf.py
+# An address family nobody has: socket() asks for net-pf-27 and fails either
+# way, so look at the log instead of the result.
+if [ "$(m module)" != off ]; then
+	since=$(date '+%F %T')
+	ct python3 -c 'import socket
+try: socket.socket(27, 3, 0)
+except OSError: pass'
+	sleep 2
+	[ "$(m module)" = block ] && w=blocked || w=seen
+	if journalctl -u lsm-guard -o cat --since "$since" | grep -q "$w module .*module=net-pf-27"; then r=OK; else r=FAIL; bad=1; fi
+	printf '%-4s %-34s (want %s in the log)\n' "$r" "module, container root" "$w"
+fi
+exit $bad

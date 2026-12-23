@@ -1,0 +1,20 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+/* shared by lsm-guard.bpf.c and lsm-guard.c */
+#ifndef LSM_GUARD_H
+#define LSM_GUARD_H
+
+enum { T_PERF, T_USERNS, T_MODULE, T_MAX };
+enum { M_OFF, M_WATCH, M_BLOCK };
+
+struct lg_event {
+	__u32 target;
+	__u32 refused;
+	__u32 pid;		/* in the host's PID namespace */
+	__u32 uid;		/* in the host's user namespace */
+	__u32 container;	/* 1: in a PID namespace of its own */
+	char comm[16];
+	char host[32];		/* UTS host name of the caller */
+	char arg[56];		/* T_MODULE: the module asked for */
+};
+
+#endif

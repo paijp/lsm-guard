@@ -1,0 +1,79 @@
+# lsm-guard. Run as root on the host.
+LIB  := /usr/local/lib/lsm-guard
+UNIT := /etc/systemd/system
+CONF := /etc/lsm-guard.conf
+CLANG   ?= clang
+BPFTOOL ?= bpftool
+CFLAGS  ?= -O2 -Wall
+ARCH := $(shell uname -m | sed 's/x86_64/x86/; s/aarch64/arm64/')
+
+.DEFAULT_GOAL := help
+.PHONY: help deps build install set status log summary test uninstall clean
+
+help:
+	@printf "  make install                 build, and start with every target on watch\n"
+	@printf "  make set PERF=block          change a mode: PERF USERNS MODULE = off|watch|block\n"
+	@printf "  make set MAILTO=you@example  mail when the guard cannot run\n"
+	@printf "  make status | log | summary  summary counts hits by container and program\n"
+	@printf "  make test                    try each target harmlessly\n"
+	@printf "  make uninstall\n"
+
+deps:
+	@missing=; \
+	command -v $(CLANG) >/dev/null || missing="$$missing clang"; \
+	command -v $(BPFTOOL) >/dev/null || missing="$$missing bpftool"; \
+	command -v cc >/dev/null || missing="$$missing gcc"; \
+	[ -f /usr/include/bpf/libbpf.h ] || missing="$$missing libbpf"; \
+	[ -z "$$missing" ] || { \
+	  if command -v dnf >/dev/null; then dnf -y --enablerepo=crb install clang bpftool gcc libbpf-devel; \
+	  elif command -v apt-get >/dev/null; then apt-get install -y clang bpftool gcc libbpf-dev; \
+	  else echo "install:$$missing"; exit 1; fi; }
+
+build: lsm-guard
+
+vmlinux.h:
+	$(BPFTOOL) btf dump file /sys/kernel/btf/vmlinux format c > $@
+lsm-guard.bpf.o: lsm-guard.bpf.c lsm-guard.h vmlinux.h
+	$(CLANG) -O2 -g -Wall -target bpf -D__TARGET_ARCH_$(ARCH) -I. -c $< -o $@
+lsm-guard.skel.h: lsm-guard.bpf.o
+	$(BPFTOOL) gen skeleton $< > $@
+lsm-guard: lsm-guard.c lsm-guard.h lsm-guard.skel.h
+	$(CC) $(CFLAGS) -I. $< -o $@ -lbpf
+
+install:
+	@[ -x lsm-guard ] || $(MAKE) --no-print-directory deps build
+	install -D -m 755 lsm-guard $(LIB)/lsm-guard
+	install -m 755 notify-down $(LIB)/notify-down
+	install -m 644 lsm-guard.service lsm-guard-down.service $(UNIT)/
+	[ -e $(CONF) ] || printf 'PERF=watch\nUSERNS=watch\nMODULE=watch\n' > $(CONF)
+	systemctl daemon-reload
+	systemctl enable lsm-guard.service
+	systemctl restart lsm-guard.service
+	@$(MAKE) --no-print-directory status
+
+set:
+	@for kv in $(foreach k,PERF USERNS MODULE,$(if $($(k)),$(k)=$($(k)))); do \
+	  case $$kv in *=off|*=watch|*=block) ;; *) echo "bad mode: $$kv"; exit 1 ;; esac; \
+	  sed -i "/^$${kv%%=*}=/d" $(CONF); echo "$$kv" >> $(CONF); done
+	@$(if $(MAILTO),sed -i '/^MAILTO=/d' $(CONF); echo 'MAILTO=$(MAILTO)' >> $(CONF))
+	systemctl reset-failed lsm-guard.service 2>/dev/null || true
+	systemctl restart lsm-guard.service
+	@$(MAKE) --no-print-directory status
+
+status:
+	@grep -E '^(PERF|USERNS|MODULE|MAILTO)=' $(CONF)
+	@echo "service: $$(systemctl is-active lsm-guard) $$([ -e /run/lsm-guard.ready ] && echo attached || echo 'NOT attached')"
+
+log:
+	@journalctl -u lsm-guard -o short-iso --no-pager | grep LSM-GUARD || true
+summary:
+	@journalctl -u lsm-guard -o cat --no-pager | grep -E '^LSM-GUARD (seen|blocked) ' | sed 's/ pid=[0-9]*//' | sort | uniq -c | sort -rn
+test:
+	@sh selftest.sh
+
+uninstall:
+	-systemctl disable --now lsm-guard.service
+	rm -rf $(LIB) $(UNIT)/lsm-guard.service $(UNIT)/lsm-guard-down.service $(CONF) /run/lsm-guard.ready
+	systemctl daemon-reload
+clean:
+	rm -f vmlinux.h lsm-guard.bpf.o lsm-guard.skel.h lsm-guard

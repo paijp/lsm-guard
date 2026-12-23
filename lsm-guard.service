@@ -1,0 +1,18 @@
+[Unit]
+Description=lsm-guard (BPF LSM limits for containers and unprivileged users)
+After=network.target
+StartLimitIntervalSec=120
+StartLimitBurst=3
+OnFailure=lsm-guard-down.service
+
+[Service]
+Environment=PERF=watch USERNS=watch MODULE=watch
+EnvironmentFile=-/etc/lsm-guard.conf
+ExecStart=/usr/local/lib/lsm-guard/lsm-guard perf=${PERF} userns=${USERNS} module=${MODULE}
+# "active" only once the programs are attached (the loader creates the file).
+ExecStartPost=/bin/sh -c 'for i in $(seq 60); do [ -e /run/lsm-guard.ready ] && exit 0; sleep 0.5; done; exit 1'
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

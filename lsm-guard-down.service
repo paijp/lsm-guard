@@ -1,0 +1,6 @@
+[Unit]
+Description=Mail that lsm-guard stopped
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/lsm-guard/notify-down
