@@ -22,7 +22,13 @@ ct() { unshare --pid --fork --mount-proc "$@"; }	# stands in for a container
 install -m 644 selftest-perf.py /run/lsm-guard-perf.py || exit 1
 PERF="python3 /run/lsm-guard-perf.py"
 check "perf, host root" allowed $PERF
-check "perf, host user" "$(want perf)" runuser -u nobody -- $PERF
+# Debian refuses this by itself when perf_event_paranoid is 3 or more; then
+# only "block" says anything about lsm-guard, and not even that for sure.
+if [ "$(cat /proc/sys/kernel/perf_event_paranoid)" -ge 3 ] && ! runuser -u nobody -- $PERF 2>/dev/null; then
+	echo "skip perf, host user: refused, perhaps by perf_event_paranoid itself"
+else
+	check "perf, host user" "$(want perf)" runuser -u nobody -- $PERF
+fi
 check "perf, container root" "$(want perf)" ct $PERF
 check "userns, host root" allowed unshare -U true
 check "userns, host user" allowed runuser -u nobody -- unshare -U true
