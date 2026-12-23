@@ -5,6 +5,9 @@ set -u
 cd "$(dirname "$0")" || exit 1
 [ -e /run/lsm-guard.ready ] || { echo "lsm-guard is not running"; exit 1; }
 m() { tr '\0' '\n' <"/proc/$(systemctl show -p MainPID --value lsm-guard)/cmdline" | sed -n "s/^$1=//p"; }
+for t in perf userns module; do
+	case $(m $t) in off|watch|block) ;; *) echo "cannot read the mode of $t"; exit 1 ;; esac
+done
 bad=0
 # check <what> <want: allowed|refused> <command...>
 check() {
@@ -15,8 +18,9 @@ check() {
 }
 want() { [ "$(m "$1")" = block ] && echo refused || echo allowed; }
 ct() { unshare --pid --fork --mount-proc "$@"; }	# stands in for a container
-PERF="python3 $PWD/selftest-perf.py"
-cp selftest-perf.py /run/lsm-guard-perf.py && chmod 644 /run/lsm-guard-perf.py && PERF="python3 /run/lsm-guard-perf.py"
+# nobody must be able to read it, wherever this directory is
+install -m 644 selftest-perf.py /run/lsm-guard-perf.py || exit 1
+PERF="python3 /run/lsm-guard-perf.py"
 check "perf, host root" allowed $PERF
 check "perf, host user" "$(want perf)" runuser -u nobody -- $PERF
 check "perf, container root" "$(want perf)" ct $PERF

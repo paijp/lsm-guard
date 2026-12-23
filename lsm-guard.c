@@ -60,14 +60,17 @@ static int parse(int argc, char **argv, int *mode)
 {
 	int i, t, m;
 
+	/* leave argv alone: ps and selftest.sh read the modes from it */
 	for (i = 1; i < argc; i++) {
-		char *eq = strchr(argv[i], '=');
+		const char *eq = strchr(argv[i], '=');
+		size_t len;
 
 		if (!eq)
 			return -1;
-		*eq = 0;
-		for (t = 0; t < T_MAX && strcmp(argv[i], targets[t]); t++)
-			;
+		len = eq - argv[i];
+		for (t = 0; t < T_MAX; t++)
+			if (strlen(targets[t]) == len && !strncmp(argv[i], targets[t], len))
+				break;
 		for (m = 0; m < 3 && strcmp(eq + 1, modes[m]); m++)
 			;
 		if (t == T_MAX || m == 3)
