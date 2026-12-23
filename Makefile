@@ -14,7 +14,7 @@ help:
 	@printf "  make install                 build, and start with every target on watch\n"
 	@printf "  make set PERF=block          change a mode: PERF USERNS MODULE = off|watch|block\n"
 	@printf "  make set MAILTO=you@example  mail when the guard cannot run\n"
-	@printf "  make status | log | summary  summary counts hits by container and program\n"
+	@printf "  make status | log | summary  summary counts hits, services started by systemd apart\n"
 	@printf "  make test                    try each target harmlessly\n"
 	@printf "  make uninstall\n"
 
@@ -66,8 +66,10 @@ status:
 
 log:
 	@journalctl -u lsm-guard -o short-iso --no-pager | grep LSM-GUARD || true
+# systemd starting a service shows up as comm=(name). Any program can call
+# itself that, so these are shortened, not hidden.
 summary:
-	@journalctl -u lsm-guard -o cat --no-pager | grep -E '^LSM-GUARD (seen|blocked) ' | sed 's/ pid=[0-9]*//' | sort | uniq -c | sort -rn
+	@journalctl -u lsm-guard -o cat --no-pager | grep -E '^LSM-GUARD (seen|blocked) ' | sh summary.sh
 test:
 	@sh selftest.sh
 
