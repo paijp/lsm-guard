@@ -43,8 +43,11 @@ attack needs, and from tests that those operations are refused.
 - **Official measure**: update to 6.12.123, 6.18.69, 7.3.10 or later. No
   workaround is given.
 - **Other measures**: on Debian, keep `kernel.perf_event_paranoid` at 3. On Rocky
-  Linux 10 there is none we know of: 2 does not stop the attack, and 3 and 4
-  change nothing, because those levels are a Debian/Ubuntu patch.
+  Linux 10 that does not help: 2 does not stop the attack, and 3 and 4 change
+  nothing, because those levels are a Debian/Ubuntu patch. SELinux in enforcing
+  mode keeps commands run through a web server (`httpd_t`) from using perf, but
+  not ordinary login users (`unconfined_t`). This is what the default policy of
+  Rocky Linux 10 says; it was not tried in enforcing mode.
 - **What lsm-guard does**: `make set PERF=block` refuses `perf_event_open()` to
   everyone except root on the host.
 - **Side effects**: the `perf` command and profilers that use it stop working for
@@ -140,7 +143,7 @@ checked.
 
    | Setting | Why |
    |---|---|
-   | `PERF=block` | on Rocky Linux 10 we know of no other setting that does the same |
+   | `PERF=block` | on Rocky Linux 10 we know of no other setting that stops ordinary login users, with or without SELinux |
    | `MODULE=block` | containers rarely need to load a module; buys time against bugs not known yet |
    | `USERNS=watch` | side effects are not fully known. Consider `block` where tun has to stay loaded and containers are not trusted |
 
