@@ -75,7 +75,9 @@ attack needs, and from tests that those operations are refused.
 - **What lsm-guard does**: `make set USERNS=block` keeps containers from getting
   those rights through a new user namespace. `make set MODULE=block` keeps
   containers from causing `tun` to be loaded, and has no effect if it is loaded
-  already. **Neither stops users on the host.**
+  already. **Neither stops users on the host**, and `USERNS=block` does not help
+  with a container that was given `CAP_NET_ADMIN` (`--cap-add NET_ADMIN`,
+  `--privileged`), as VPN containers often are: it has these rights already.
 - **Side effects**: see [Side effects of USERNS and MODULE](#side-effects-of-userns-and-module).
 
 ### CVE-2026-157655 (ip6_gre), CVE-2026-157656 (ip_gre)
@@ -98,7 +100,8 @@ attack needs, and from tests that those operations are refused.
   on the host as well, which was tested on Rocky Linux 10. GRE tunnels stop working.
 - **What lsm-guard does**: the same two settings as for tun. With `MODULE=block`,
   creating a GRE device from a container was refused in a test. If the module was
-  loaded already, or for an unprivileged user on the host, it was not.
+  loaded already, or for an unprivileged user on the host, it was not. As with
+  tun, `USERNS=block` does not help with a container that has `CAP_NET_ADMIN`.
 - **Side effects**: see below.
 
 "Not fixed" for Rocky Linux 10 means that the changelog of
@@ -163,7 +166,8 @@ service is stopped by hand.
 
 A refusal may be an attack, or a program that needs what is blocked. Look at the
 log after the first mail: whatever follows within 10 minutes is not mailed.
-`make test` causes a mail too if something is on `block`.
+`make test` causes a mail too if something is on `block`. The mail contains host,
+container and process names.
 
 ### Reading the summary
 
@@ -180,7 +184,9 @@ log after the first mail: whatever follows within 10 minutes is not mailed.
 Needs `bpf` in `/sys/kernel/security/lsm` and `/sys/kernel/btf/vmlinux`
 (Rocky Linux 10 and Debian 13 have both).
 
-To update: `git pull && make clean install`. The settings are kept.
+To update: `git pull && make clean install`. The settings are kept. If the binary
+was built elsewhere, leave out `clean`, which would delete it: copy the new
+binary, then `make install`.
 
 `make install` installs clang and bpftool in order to build. To keep them off
 a host, build elsewhere and copy the directory with the `lsm-guard` binary in
@@ -197,7 +203,8 @@ built on Rocky Linux 10.
   is not attributed to the container.
 - A container that shares the host's PID namespace counts as the host.
 - `host=` and `comm=` in the log are chosen by the caller. Do not trust them.
-- At most 50 hits a second are logged; the rest are counted.
+- At most 50 hits a second are logged, for the whole host; the rest are only
+  counted. One container causing many can hide those of others.
 
 Developed with the help of an AI assistant (Claude). Use it at your own risk.
 
