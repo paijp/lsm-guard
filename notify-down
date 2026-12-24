@@ -1,9 +1,0 @@
-#!/bin/sh
-# Mail MAILTO (from /etc/lsm-guard.conf) that the guard cannot run.
-MAILTO=$(sed -n 's/^MAILTO=//p' /etc/lsm-guard.conf 2>/dev/null)
-[ -n "$MAILTO" ] && [ -x /usr/sbin/sendmail ] || exit 0
-HOST=$(hostname -f 2>/dev/null || hostname)
-{
-	printf 'From: lsm-guard <noreply@%s>\nTo: %s\nSubject: lsm-guard is NOT running on %s\n\n' "$HOST" "$MAILTO" "$HOST"
-	journalctl -u lsm-guard -o short-iso -n 20 --no-pager
-} | /usr/sbin/sendmail -f "noreply@$HOST" "$MAILTO"

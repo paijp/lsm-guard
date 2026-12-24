@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
 // lsm-guard loader: attach the BPF LSM programs and log each hit to stdout
-// (the journal, under systemd).
+// (the journal, under systemd). Refusals also run the notify helper.
 //
 //   lsm-guard perf=MODE userns=MODE module=MODE      MODE: off | watch | block
 //
@@ -10,19 +10,42 @@
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 #include <sys/types.h>
 #include <bpf/libbpf.h>
 #include "lsm-guard.h"
 #include "lsm-guard.skel.h"
 
-#define READY "/run/lsm-guard.ready"
+#define READY  "/run/lsm-guard.ready"
+#define NOTIFY "/usr/local/lib/lsm-guard/notify"
 
 static const char *const targets[T_MAX] = { "perf", "userns", "module" };
 static const char *const modes[] = { "off", "watch", "block" };
 static volatile sig_atomic_t stop;
 
 static void on_signal(int sig) { (void)sig; stop = 1; }
+
+/* No arguments from the event: notify reads the journal. It limits the mail;
+ * the limit here only keeps a flood of refusals from becoming one of forks. */
+static void notify(void)
+{
+	static time_t last;
+	time_t now = time(NULL);
+
+	if (now == last || access(NOTIFY, X_OK))
+		return;
+	last = now;
+	if (fork() == 0) {
+		int fd = open("/dev/null", O_RDWR);
+
+		if (fd >= 0) {
+			dup2(fd, 0); dup2(fd, 1); dup2(fd, 2);
+		}
+		execl(NOTIFY, NOTIFY, "hit", (char *)NULL);
+		_exit(127);
+	}
+}
 
 /* the caller chooses these strings: keep one word of plain ASCII */
 static const char *clean(char *s, size_t size)
@@ -53,6 +76,8 @@ static int on_event(void *ctx, void *data, size_t len)
 	if (e.target == T_MODULE)
 		printf(" module=%s", clean(e.arg, sizeof(e.arg)));
 	putchar('\n');
+	if (e.refused)
+		notify();
 	return 0;
 }
 
@@ -93,6 +118,7 @@ int main(int argc, char **argv)
 		return 2;
 	}
 	setvbuf(stdout, NULL, _IOLBF, 0);
+	signal(SIGCHLD, SIG_IGN);	/* reap notify children */
 	signal(SIGINT, on_signal);
 	signal(SIGTERM, on_signal);
 	unlink(READY);

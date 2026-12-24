@@ -8,14 +8,16 @@ CFLAGS  ?= -O2 -Wall
 ARCH := $(shell uname -m | sed 's/x86_64/x86/; s/aarch64/arm64/')
 
 .DEFAULT_GOAL := help
-.PHONY: help deps build install set status log summary test uninstall clean
+.PHONY: help deps build install set status log summary mailtest test uninstall clean
 
 help:
 	@printf "  make install                 build, and start with every target on watch\n"
 	@printf "  make set PERF=block          change a mode: PERF USERNS MODULE = off|watch|block\n"
-	@printf "  make set MAILTO=you@example  mail when the guard cannot run\n"
+	@printf "  make set MAILTO=you@example  mail on a refusal (at most every 10 min)\n"
+	@printf "                               and when the guard cannot run\n"
 	@printf "  make status | log | summary  summary counts hits\n"
 	@printf "  make test                    try each target harmlessly\n"
+	@printf "  make mailtest                send a test mail to MAILTO\n"
 	@printf "  make uninstall\n"
 
 deps:
@@ -43,7 +45,7 @@ lsm-guard: lsm-guard.c lsm-guard.h lsm-guard.skel.h
 install:
 	@[ -x lsm-guard ] || $(MAKE) --no-print-directory deps build
 	install -D -m 755 lsm-guard $(LIB)/lsm-guard
-	install -m 755 notify-down $(LIB)/notify-down
+	install -m 755 notify $(LIB)/notify
 	install -m 644 lsm-guard.service lsm-guard-down.service $(UNIT)/
 	[ -e $(CONF) ] || printf 'PERF=watch\nUSERNS=watch\nMODULE=watch\n' > $(CONF)
 	systemctl daemon-reload
@@ -73,12 +75,15 @@ summary:
 	@journalctl -u lsm-guard -o cat --no-pager | grep -E '^LSM-GUARD (seen|blocked) ' | \
 		sed -E 's/ pid=[0-9]+//' | sort | uniq -c | grep . || echo "no hits"
 
+mailtest:
+	@$(LIB)/notify test && echo "handed to sendmail for $$(sed -n 's/^MAILTO=//p' $(CONF))"
+
 test:
 	@sh selftest.sh
 
 uninstall:
 	-systemctl disable --now lsm-guard.service
-	rm -rf $(LIB) $(UNIT)/lsm-guard.service $(UNIT)/lsm-guard-down.service $(CONF) /run/lsm-guard.ready
+	rm -rf $(LIB) $(UNIT)/lsm-guard.service $(UNIT)/lsm-guard-down.service $(CONF) /run/lsm-guard.ready /run/lsm-guard.lastmail /run/lsm-guard.lastmail.down
 	systemctl daemon-reload
 clean:
 	rm -f vmlinux.h lsm-guard.bpf.o lsm-guard.skel.h lsm-guard

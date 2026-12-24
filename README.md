@@ -149,8 +149,21 @@ make test                 # try each target harmlessly
 make summary              # after a day or two: who used what, how often
 make set PERF=block       # then decide, one target at a time
 make set PERF=watch       # and back
+make set MAILTO=you@example.com   # optional, see Mail
+make mailtest             # send a test mail
 make uninstall
 ```
+
+### Mail
+
+With `MAILTO`, a mail is sent when something was refused, at most every 10
+minutes, and when the guard cannot run, at most hourly. It needs a working
+`/usr/sbin/sendmail`. Nothing is mailed for hits that were only seen, or when the
+service is stopped by hand.
+
+A refusal may be an attack, or a program that needs what is blocked. Look at the
+log after the first mail: whatever follows within 10 minutes is not mailed.
+`make test` causes a mail too if something is on `block`.
 
 ### Reading the summary
 
@@ -167,6 +180,8 @@ make uninstall
 Needs `bpf` in `/sys/kernel/security/lsm` and `/sys/kernel/btf/vmlinux`
 (Rocky Linux 10 and Debian 13 have both).
 
+To update: `git pull && make clean install`. The settings are kept.
+
 `make install` installs clang and bpftool in order to build. To keep them off
 a host, build elsewhere and copy the directory with the `lsm-guard` binary in
 it; `make install` then skips the build. The binary tested on Debian 13 was
@@ -175,7 +190,7 @@ built on Rocky Linux 10.
 ## Limits
 
 - It protects only while the service runs. If it stops, everything is allowed
-  again; `make set MAILTO=...` sends a mail when it cannot start.
+  again. With `MAILTO` set, a mail is sent when it cannot start.
 - It is not a fix. Bugs that need none of the three targets are not affected,
   and neither are modules that are already loaded or built in.
 - A module that the kernel loads from a worker thread on behalf of a container

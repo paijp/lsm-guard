@@ -1,0 +1,57 @@
+#!/bin/sh
+# Mail MAILTO (from /etc/lsm-guard.conf) about a refusal, or about the guard
+# being down. Refusals are mailed at most once per 10 minutes; the journal keeps
+# what the program logs.
+#   notify hit | down | test
+CONF=/etc/lsm-guard.conf
+STAMP=/run/lsm-guard.lastmail
+MAILTO=$(sed -n 's/^MAILTO=//p' "$CONF" 2>/dev/null)
+if [ -z "$MAILTO" ] || [ ! -x /usr/sbin/sendmail ]; then
+	[ "$1" = test ] || exit 0
+	echo "no mail: MAILTO is not set (make set MAILTO=you@example), or no /usr/sbin/sendmail"
+	exit 1
+fi
+HOST=$(hostname -f 2>/dev/null || hostname)
+
+# once <stampfile> <seconds>: true at most once per <seconds>
+once() {
+	now=$(date +%s)
+	last=$(cat "$1" 2>/dev/null || echo 0)
+	[ $((now - last)) -ge "$2" ] || return 1
+	echo "$now" > "$1"
+}
+
+case "$1" in
+hit)
+	once "$STAMP" 600 || exit 0
+	sleep 2	# let the log line, and others right after it, reach the journal
+	subj="lsm-guard BLOCKED on $HOST"
+	body="$(journalctl -u lsm-guard -o short-iso --since -15min --no-pager | grep 'LSM-GUARD blocked ' | tail -20)
+
+This may be an attack, or a program that needs what is blocked (make test
+causes it too). Further refusals in the next 10 minutes are logged but not
+mailed: look at the log as well."
+	;;
+down)
+	once "$STAMP.down" 3600 || exit 0
+	subj="lsm-guard is NOT running on $HOST"
+	body=$(journalctl -u lsm-guard -o short-iso -n 20 --no-pager)
+	;;
+test)
+	subj="lsm-guard test mail from $HOST"
+	body="Mail works. lsm-guard is $(systemctl is-active lsm-guard.service)."
+	;;
+*) exit 2 ;;
+esac
+
+/usr/sbin/sendmail -f "noreply@$HOST" "$MAILTO" <<MAIL
+From: lsm-guard <noreply@$HOST>
+To: $MAILTO
+Subject: $subj
+
+$subj
+
+$body
+
+Check: make status / log / summary
+MAIL
