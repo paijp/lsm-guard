@@ -162,47 +162,59 @@ checked.
    | `MODULE=block` | containers rarely need to load a module; buys time against bugs not known yet |
    | `USERNS=watch` | side effects are not fully known. Consider `block` where a container that is not trusted was given `/dev/net/tun` |
 
-## With podman
+## If you use podman
 
-For podman run by root and for rootless podman alike:
+Are you at risk? On Rocky Linux 10, without lsm-guard and with no module kept from
+being loaded:
 
-- All three targets work the same way on the containers. Tried on Rocky Linux 10
-  with all three set to `block`: `perf_event_open()`, creating a user namespace
-  and autoloading a module were refused in both kinds of container.
-- With podman's defaults a container cannot call `perf_event_open()`, which the
-  seccomp profile refuses, and does not have `/dev/net/tun`.
-- `--privileged` and `--device /dev/net/tun` give it tun. `--privileged` and
-  `--security-opt seccomp=unconfined` take the seccomp profile away. Do not use
-  them for a container that is not trusted.
-- With `--pid=host` a container counts as the host: `userns` and `module` no
-  longer apply to it.
+| Who might attack | perf | tun | GRE |
+|---|---|---|---|
+| someone in a container, podman's defaults | no | no | **yes** (low severity) |
+| someone in a container with `--device /dev/net/tun` | no | **yes** | **yes** |
+| someone in a container with `--privileged` | **yes** | **yes** | **yes** |
+| a login user on the host, with or without podman | **yes** | **yes** | **yes** |
+
+"Someone in a container" includes the image itself, and whoever breaks into the
+service it runs. This is the same for podman run by root and for rootless podman.
+
+- **Podman's defaults**: a container cannot call `perf_event_open()` and does not
+  have `/dev/net/tun`, so the perf and tun bugs cannot be attacked from inside it.
+  For GRE, set `MODULE=block` or keep the modules from being loaded.
+- **`--privileged`, `--device /dev/net/tun`, `--security-opt seccomp=unconfined`**:
+  these take that protection away. Do not use them for a container that is not
+  trusted. If you have to, `PERF=block` keeps the container from attacking perf.
+- **`--pid=host`**: lsm-guard takes the container for the host, so `USERNS=block`
+  and `MODULE=block` do not protect against it.
 
 ### Podman run by root
 
-- The network does not need tun, so tun can be kept from being loaded.
-- With `--pid=host`, root in the container counts as root on the host, and
-  **`PERF=block` does not stop it either**.
+- **tun**: the network does not need it. Keep tun from being loaded, and nobody can
+  attack it, login users included.
+- **perf**: `PERF=block` keeps containers and login users from attacking it. The
+  exception is root in a container with `--pid=host`, who counts as root on the
+  host.
 
 ### Rootless podman
 
-- **The users who run it are unprivileged users on the host.** lsm-guard stops
-  them only from using perf. `userns` and `module` do not apply to them, and
-  rootless podman kept working with all three set to `block`.
-- **The default network needs tun**, which is loaded when it is first used, even
-  with `MODULE=block`. If tun is kept from being loaded, only `--network=host` and
-  `--network=none` work:
-  - `--network=none` is the safer one.
-  - With `--network=host` the container reaches what listens on 127.0.0.1 of the
-    host, and `-p` is ignored. Do not use it for an image that is not trusted.
-- What to do about tun depends on who is not trusted:
+The users who run it are login users on the host, so **they can attack perf and
+tun themselves**, whatever their containers are allowed to do.
+
+- **perf**: `PERF=block` keeps them from attacking it. SELinux does not, see above.
+- **tun**: lsm-guard does not keep them from attacking it, and neither does SELinux.
+  What to do depends on who is not trusted:
 
   | Not trusted | What to do |
   |---|---|
-  | the images only | tun can stay. Keep podman's defaults, see above |
-  | the users | keep tun from being loaded, until the kernel is fixed |
+  | only the images | tun can stay: with podman's defaults they cannot attack it |
+  | the users | keep tun from being loaded until the kernel is fixed |
 
-- SELinux does not keep these users from perf or tun, see the CVEs above. Set
-  `PERF=block`.
+- **Without tun**, the default network of rootless podman does not work. These do:
+  - `--network=none`: the safer one.
+  - `--network=host`: the container reaches services on 127.0.0.1 of the host, so
+    an image that is not trusted can attack them. `-p` is ignored.
+
+With `PERF`, `USERNS` and `MODULE` all set to `block`, rootless podman still
+started containers with its default network.
 
 ## Use (as root on the host)
 
