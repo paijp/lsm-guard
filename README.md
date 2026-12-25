@@ -164,7 +164,7 @@ checked.
 
 ## If you use podman
 
-Are you at risk? On Rocky Linux 10, without lsm-guard and with no module kept from
+Are you at risk? On Rocky Linux 10 (podman 6.1.4), without lsm-guard and with no module kept from
 being loaded:
 
 | Who might attack | perf | tun | GRE |
@@ -177,11 +177,27 @@ being loaded:
 "Someone in a container" includes the image itself, and whoever breaks into the
 service it runs. This is the same for podman run by root and for rootless podman.
 
+On Debian 13 (podman 5.4.2) with the `apparmor` package installed, none of the
+three can be attacked from inside a container with podman's defaults: it cannot
+create a user namespace either. Containers created before the package was
+installed are not covered. Other distributions were not checked. To check yours,
+with an image you use:
+
+```
+podman run --rm IMAGE sh -c 'ls /dev/net/tun; grep Seccomp: /proc/self/status; unshare -U true'
+```
+
+- `ls` finds no `/dev/net/tun`: tun cannot be attacked from inside.
+- `Seccomp:` is 2: seccomp is on, and podman's default profile refuses perf.
+- `unshare` is refused: GRE cannot be attacked from inside. "Not found" only means
+  that the image does not have the command.
+
 - **Podman's defaults**: a container cannot call `perf_event_open()` and does not
   have `/dev/net/tun`, so the perf and tun bugs cannot be attacked from inside it.
   For GRE, set `MODULE=block` or keep the modules from being loaded.
-- **`--privileged`, `--device /dev/net/tun`, `--security-opt seccomp=unconfined`**:
-  these take that protection away. Do not use them for a container that is not
+- **`--privileged`, `--device /dev/net/tun`, `--security-opt seccomp=unconfined`,
+  `--cap-add SYS_ADMIN`, `--cap-add PERFMON`**: these take that protection away,
+  or part of it. Do not use them for a container that is not
   trusted. If you have to, `PERF=block` keeps the container from attacking perf.
 - **`--pid=host`**: lsm-guard takes the container for the host, so `USERNS=block`
   and `MODULE=block` do not protect against it.
