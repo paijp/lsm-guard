@@ -44,16 +44,39 @@ attack needs, and from tests that those operations are refused.
   workaround is given.
 - **Other measures**: on Debian, keep `kernel.perf_event_paranoid` at 3. On Rocky
   Linux 10 that does not help: 2 does not stop the attack, and 3 and 4 change
-  nothing, because those levels are a Debian/Ubuntu patch. SELinux in enforcing
-  mode keeps commands run through a web server (`httpd_t`) from using perf, but
-  not ordinary login users, who are `unconfined_t` by default. Login users mapped
-  to a confined SELinux user (`user_u`, `staff_u`) are kept from it too. This is
-  what the default policy of Rocky Linux 10 says; it was not tried in enforcing
-  mode.
+  nothing, because those levels are a Debian/Ubuntu patch. SELinux can help,
+  see below.
 - **What lsm-guard does**: `make set PERF=block` refuses `perf_event_open()` to
   everyone except root on the host.
 - **Side effects**: the `perf` command and profilers that use it stop working for
   unprivileged users and in containers. Root on the host can still use them.
+
+#### Using SELinux instead
+
+With SELinux in enforcing mode, the default policy of Rocky Linux 10 does not
+allow perf to a web server (`httpd_t`) or a normal container (`container_t`). It
+does allow it to login users, who are `unconfined_t` by default. To keep a login
+user from perf, map that user to a confined SELinux user. It takes effect at the
+next login:
+
+```
+semanage login -a -s user_u alice     # package: policycoreutils-python-utils
+```
+
+This also takes other things away. Tried on Rocky Linux 10
+(6.12.0-264.29.1.el10_3) in enforcing mode:
+
+| | `user_u` | `staff_u` |
+|---|---|---|
+| `perf_event_open()` | refused | refused, **but works through `podman unshare`** |
+| `sudo` | fails, even if sudoers allows it | works. The command stays confined unless given `-r unconfined_r -t unconfined_t` |
+| rootless podman | fails. `setsebool -P user_t_run_containers on` allows it, **and then perf works through `podman unshare`** | works |
+| listening on a TCP port | refused | works |
+| `ssh` to other hosts, `ping`, programs in the home directory and `/tmp`, `unshare -U`, `systemctl --user` | work | work |
+
+So SELinux alone closes perf only for users who do not need podman. `PERF=block`
+also refuses it through `podman unshare`, and takes away nothing but perf. The
+`httpd_t` line comes from a query of the policy; the others were run.
 
 ### CVE-2026-146388 (tun)
 
@@ -145,7 +168,7 @@ checked.
 
    | Setting | Why |
    |---|---|
-   | `PERF=block` | on Rocky Linux 10 we know of no other setting that stops login users, except SELinux in enforcing mode with those users confined |
+   | `PERF=block` | on Rocky Linux 10 the only other way we know to stop login users is to confine them with SELinux, which takes away more and leaves a way through podman |
    | `MODULE=block` | containers rarely need to load a module; buys time against bugs not known yet |
    | `USERNS=watch` | side effects are not fully known. Consider `block` where tun has to stay loaded and containers are not trusted |
 
