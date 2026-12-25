@@ -61,11 +61,11 @@ attack needs, and from tests that those operations are refused.
     | listening on a TCP port | `setsebool -P selinuxuser_tcp_server on`, for all `user_u` users |
     | `sudo` | use `staff_u` instead of `user_u`. **`staff_u` can use rootless podman, so perf stays open, see below** |
     | `su` | failed with both `user_u` and `staff_u` |
-    | rootless podman | SELinux cannot close perf: it works through `podman unshare`. Use `PERF=block`, which refuses that too |
+    | rootless podman | SELinux cannot close perf: it works through `podman unshare` or `runcon -t container_runtime_t`. Use `PERF=block`, which refuses that too |
 
     `ssh` to other hosts, `ping`, `crontab`, `systemctl --user`, `unshare -U` and
     programs in the home directory and `/tmp` still work with both. perf is also
-    refused in jobs started from the user's crontab.
+    refused inside `unshare -U` and in jobs started from the user's crontab.
 
     Other places, with the default policy: a normal container (`container_t`)
     cannot use perf, and neither can a web server (`httpd_t`). Login users who are
@@ -101,6 +101,10 @@ attack needs, and from tests that those operations are refused.
   users on the host as well. If tun is loaded already, unload it or reboot.
   **Recommended over lsm-guard here.** VPNs, virtual machines and rootless
   containers may stop working.
+  Where tun has to stay, SELinux in enforcing mode refuses `/dev/net/tun` to
+  `user_u` users, under the conditions given for perf above. It does not hold for
+  users who can use rootless podman, `staff_u` included: after
+  `runcon -t container_runtime_t` they could create a tun device in a namespace.
 - **What lsm-guard does**: `make set USERNS=block` keeps containers from getting
   those rights through a new user namespace. `make set MODULE=block` keeps
   containers from causing `tun` to be loaded, and has no effect if it is loaded
