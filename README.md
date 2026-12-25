@@ -74,12 +74,13 @@ attack needs, and from tests that those operations are refused.
   `tun` together with `nfnetlink_queue` so that freed memory is read.
 - **Possible damage**: any kernel memory can be read, 8 bytes at a time, which may
   include keys and other secrets.
-- **Severity**: SUSE rates it moderate (CVSS 4.7).
-- **Affected, as of 2026-12-24**: Linux 3.6 and later. Rocky Linux 10, Debian 12
+- **Severity**: SUSE and Amazon rate it important (CVSS 7.1).
+- **Affected, as of 2026-12-25**: Linux 3.6 and later. Rocky Linux 10, Debian 12
   and Debian 13: not fixed.
 - **Official measure**: update to 6.1.196, 6.6.166, 6.12.123, 6.18.69, 7.3.10 or
-  later. Series before 7.1 were reported to need a further fix that is not
-  released yet. No workaround is given.
+  later. Series before 7.1 need a further fix, or the kernel may crash on a NULL
+  pointer instead. It is in 6.18.71, and not yet in 6.12, 6.6 and 6.1. No
+  workaround is given.
 - **Other measures**: if nothing needs tun, keep it from being loaded:
   `echo 'install tun /bin/false' > /etc/modprobe.d/tun-block.conf`. This covers
   users on the host as well. If tun is loaded already, unload it or reboot.
