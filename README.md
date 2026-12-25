@@ -68,8 +68,8 @@ attack needs, and from tests that those operations are refused.
 - **What tun is for**: virtual network devices, used by VPNs (OpenVPN,
   Tailscale), virtual machines and the network of rootless containers.
 - **Who can attack**: unprivileged users on the host, and root and other users in
-  a container that has `/dev/net/tun`. Both must be able to create a user
-  namespace.
+  a container that was given `/dev/net/tun`. By default podman does not give it.
+  Both must be able to create a user namespace.
 - **How**: by getting network administrator rights inside a namespace, and using
   `tun` together with `nfnetlink_queue` so that freed memory is read.
 - **Possible damage**: any kernel memory can be read, 8 bytes at a time, which may
@@ -160,7 +160,49 @@ checked.
    |---|---|
    | `PERF=block` | on Rocky Linux 10 the only other way we know to stop login users is to confine them with SELinux, which takes away more and leaves a way through podman |
    | `MODULE=block` | containers rarely need to load a module; buys time against bugs not known yet |
-   | `USERNS=watch` | side effects are not fully known. Consider `block` where tun has to stay loaded and containers are not trusted |
+   | `USERNS=watch` | side effects are not fully known. Consider `block` where a container that is not trusted was given `/dev/net/tun` |
+
+## With podman
+
+For podman run by root and for rootless podman alike:
+
+- All three targets work the same way on the containers. Tried on Rocky Linux 10
+  with all three set to `block`: `perf_event_open()`, creating a user namespace
+  and autoloading a module were refused in both kinds of container.
+- With podman's defaults a container cannot call `perf_event_open()`, which the
+  seccomp profile refuses, and does not have `/dev/net/tun`.
+- `--privileged` and `--device /dev/net/tun` give it tun. `--privileged` and
+  `--security-opt seccomp=unconfined` take the seccomp profile away. Do not use
+  them for a container that is not trusted.
+- With `--pid=host` a container counts as the host: `userns` and `module` no
+  longer apply to it.
+
+### Podman run by root
+
+- The network does not need tun, so tun can be kept from being loaded.
+- With `--pid=host`, root in the container counts as root on the host, and
+  **`PERF=block` does not stop it either**.
+
+### Rootless podman
+
+- **The users who run it are unprivileged users on the host.** lsm-guard stops
+  them only from using perf. `userns` and `module` do not apply to them, and
+  rootless podman kept working with all three set to `block`.
+- **The default network needs tun**, which is loaded when it is first used, even
+  with `MODULE=block`. If tun is kept from being loaded, only `--network=host` and
+  `--network=none` work:
+  - `--network=none` is the safer one.
+  - With `--network=host` the container reaches what listens on 127.0.0.1 of the
+    host, and `-p` is ignored. Do not use it for an image that is not trusted.
+- What to do about tun depends on who is not trusted:
+
+  | Not trusted | What to do |
+  |---|---|
+  | the images only | tun can stay. Keep podman's defaults, see above |
+  | the users | keep tun from being loaded, until the kernel is fixed |
+
+- SELinux does not keep these users from perf or tun, see the CVEs above. Set
+  `PERF=block`.
 
 ## Use (as root on the host)
 
