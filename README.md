@@ -42,45 +42,42 @@ attack needs, and from tests that those operations are refused.
   refuses unprivileged users.
 - **Official measure**: update to 6.12.123, 6.18.69, 7.3.10 or later. No
   workaround is given.
-- **Other measures**: on Debian, keep `kernel.perf_event_paranoid` at 3. On Rocky
-  Linux 10 that does not help: 2 does not stop the attack, and 3 and 4 change
-  nothing, because those levels are a Debian/Ubuntu patch. SELinux can help,
-  see below.
+- **Other measures**:
+  - On Debian, keep `kernel.perf_event_paranoid` at 3. On Rocky Linux 10 that does
+    not help: 2 does not stop the attack, and 3 and 4 change nothing, because
+    those levels are a Debian/Ubuntu patch.
+  - If SELinux is in enforcing mode, and a login user needs none of `sudo`, `su`,
+    listening on a TCP port and rootless podman, this keeps the user from perf. It
+    takes effect at the next login:
+
+    ```
+    semanage login -a -s user_u alice     # package: policycoreutils-python-utils
+    ```
+
+    If the user needs one of them, on Rocky Linux 10:
+
+    | Needed | What to do |
+    |---|---|
+    | listening on a TCP port | `setsebool -P selinuxuser_tcp_server on`, for all `user_u` users |
+    | `sudo` | use `staff_u` instead of `user_u`. **`staff_u` can use rootless podman, so perf stays open, see below** |
+    | `su` | failed with both `user_u` and `staff_u` |
+    | rootless podman | SELinux cannot close perf: it works through `podman unshare`. Use `PERF=block`, which refuses that too |
+
+    `ssh` to other hosts, `ping`, `crontab`, `systemctl --user`, `unshare -U` and
+    programs in the home directory and `/tmp` still work with both. perf is also
+    refused in jobs started from the user's crontab.
+
+    Other places, with the default policy: a normal container (`container_t`)
+    cannot use perf, and neither can a web server (`httpd_t`). Login users who are
+    not mapped are `unconfined_t` and can.
+
+    All of this was tried in enforcing mode on Rocky Linux 10
+    (6.12.0-264.29.1.el10_3), except `httpd_t`, which comes from a query of the
+    policy.
 - **What lsm-guard does**: `make set PERF=block` refuses `perf_event_open()` to
   everyone except root on the host.
 - **Side effects**: the `perf` command and profilers that use it stop working for
   unprivileged users and in containers. Root on the host can still use them.
-
-#### Using SELinux instead
-
-If SELinux is in enforcing mode, and a login user needs none of `sudo`, `su`,
-listening on a TCP port and rootless podman, this keeps the user from perf. It
-takes effect at the next login:
-
-```
-semanage login -a -s user_u alice     # package: policycoreutils-python-utils
-```
-
-If the user needs one of them, on Rocky Linux 10:
-
-| Needed | What to do |
-|---|---|
-| listening on a TCP port | `setsebool -P selinuxuser_tcp_server on`, for all `user_u` users |
-| `sudo` | use `staff_u` instead of `user_u`. **`staff_u` can use rootless podman, so perf stays open, see below** |
-| `su` | failed with both `user_u` and `staff_u` |
-| rootless podman | SELinux cannot close perf: it works through `podman unshare`. Use `PERF=block`, which refuses that too |
-
-`ssh` to other hosts, `ping`, `crontab`, `systemctl --user`, `unshare -U` and
-programs in the home directory and `/tmp` still work with both. perf is also
-refused in jobs started from the user's crontab.
-
-Other places, with the default policy: a normal container (`container_t`) cannot
-use perf, and neither can a web server (`httpd_t`). Login users who are not mapped
-are `unconfined_t` and can.
-
-All of this was tried in enforcing mode on Rocky Linux 10
-(6.12.0-264.29.1.el10_3), except `httpd_t`, which comes from a query of the
-policy.
 
 ### CVE-2026-146388 (tun)
 
