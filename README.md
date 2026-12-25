@@ -53,30 +53,34 @@ attack needs, and from tests that those operations are refused.
 
 #### Using SELinux instead
 
-With SELinux in enforcing mode, the default policy of Rocky Linux 10 does not
-allow perf to a web server (`httpd_t`) or a normal container (`container_t`). It
-does allow it to login users, who are `unconfined_t` by default. To keep a login
-user from perf, map that user to a confined SELinux user. It takes effect at the
-next login:
+If SELinux is in enforcing mode, and a login user needs none of `sudo`, `su`,
+listening on a TCP port and rootless podman, this keeps the user from perf. It
+takes effect at the next login:
 
 ```
 semanage login -a -s user_u alice     # package: policycoreutils-python-utils
 ```
 
-This also takes other things away. Tried on Rocky Linux 10
-(6.12.0-264.29.1.el10_3) in enforcing mode:
+If the user needs one of them, on Rocky Linux 10:
 
-| | `user_u` | `staff_u` |
-|---|---|---|
-| `perf_event_open()` | refused | refused, **but works through `podman unshare`** |
-| `sudo` | fails, even if sudoers allows it | works. The command stays confined unless given `-r unconfined_r -t unconfined_t` |
-| rootless podman | fails. `setsebool -P user_t_run_containers on` allows it, **and then perf works through `podman unshare`** | works |
-| listening on a TCP port | refused | works |
-| `ssh` to other hosts, `ping`, programs in the home directory and `/tmp`, `unshare -U`, `systemctl --user` | work | work |
+| Needed | What to do |
+|---|---|
+| listening on a TCP port | `setsebool -P selinuxuser_tcp_server on`, for all `user_u` users |
+| `sudo` | use `staff_u` instead of `user_u`. **`staff_u` can use rootless podman, so perf stays open, see below** |
+| `su` | failed with both `user_u` and `staff_u` |
+| rootless podman | SELinux cannot close perf: it works through `podman unshare`. Use `PERF=block`, which refuses that too |
 
-So SELinux alone closes perf only for users who do not need podman. `PERF=block`
-also refuses it through `podman unshare`, and takes away nothing but perf. The
-`httpd_t` line comes from a query of the policy; the others were run.
+`ssh` to other hosts, `ping`, `crontab`, `systemctl --user`, `unshare -U` and
+programs in the home directory and `/tmp` still work with both. perf is also
+refused in jobs started from the user's crontab.
+
+Other places, with the default policy: a normal container (`container_t`) cannot
+use perf, and neither can a web server (`httpd_t`). Login users who are not mapped
+are `unconfined_t` and can.
+
+All of this was tried in enforcing mode on Rocky Linux 10
+(6.12.0-264.29.1.el10_3), except `httpd_t`, which comes from a query of the
+policy.
 
 ### CVE-2026-146388 (tun)
 
