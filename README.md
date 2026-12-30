@@ -1,16 +1,36 @@
 # lsm-guard
 
-**Status: experimental, no long-term use yet.** On 2026-12-24 `make test`
-passed in `watch` and in `block` mode on Rocky Linux 10.3
-(6.12.0-264.27.1.el10_3) and Debian 13 (6.12.122+deb13-amd64). On Debian the
-unprivileged `perf` check was skipped: the system refuses it by itself. It also
-passed on 6.12.0-264.29.1.el10_3, in both modes. The tests try the operations; no
+A small BPF LSM program that narrows the kernel surface reachable from
+containers and unprivileged users: perf, user namespaces, module loading, and
+changes to the firewall (nftables) and to traffic control (tc). Each target can be
+`off`, `watch` (report only) or `block` (refuse with `EPERM`), on running
+containers, without recreating them.
+
+**Status: experimental, no long-term use yet.** The tests try the operations; no
 exploit has been run against lsm-guard.
 
-A small BPF LSM program that narrows the kernel surface reachable from
-containers and unprivileged users. Each target can be `off`, `watch` (report
-only) or `block` (refuse with `EPERM`), on running containers, without
-recreating them.
+## Changes
+
+- **v0.2.0** (2026-12-30)
+  - New targets `NETFILTER` (nftables) and `TC` (traffic control), for
+    CVE-2026-161715, CVE-2026-157833 and CVE-2026-157714. After an update they are
+    on `watch`; the other settings are kept.
+  - Starts before the network is up, and so before containers and logins.
+  - README: modules to keep from being loaded for CVE-2026-157835, 157836 and
+    157698; which systems were tested.
+- **v0.1.0** (2026-12-24, README until 2026-12-25): first release, with the targets
+  `PERF`, `USERNS` and `MODULE`, and mail on a refusal.
+
+To see what is installed: the line `LSM-GUARD started` in `make log` lists the
+targets. v0.1.0 does not have `netfilter=` and `tc=` there.
+
+| `make test` passed in `watch` and `block` | v0.1.0 | v0.2.0 |
+|---|---|---|
+| Rocky Linux 10.3, 6.12.0-264.29.1.el10_3 | yes | yes |
+| Rocky Linux 10.3, 6.12.0-264.27.1.el10_3 | yes | not tried |
+| Debian 13, 6.12.122+deb13-amd64 | yes, except `perf` for users on the host, which the system refuses by itself | not tried |
+
+## Targets
 
 | Target | What | Who is affected |
 |---|---|---|
@@ -21,9 +41,6 @@ recreating them.
 | `tc` | changing traffic control (`tc`) | everyone except root on the host |
 
 "Container" means a process in a PID namespace of its own.
-
-`netfilter` and `tc` were added on 2026-12-30 and tried on Rocky Linux 10.3
-(6.12.0-264.29.1.el10_3) only.
 
 ## CVEs it is meant for
 
@@ -127,27 +144,67 @@ attack needs, and from tests that those operations are refused.
   tun, `USERNS=block` does not help with a container that has `CAP_NET_ADMIN`.
 - **Side effects**: see below.
 
-### CVE-2026-161715 (nftables), CVE-2026-157833 and CVE-2026-157714 (traffic control)
+### CVE-2026-161715 (nftables)
 
-- **What they are for**: nftables is the firewall, traffic control decides the
-  order and the rate of packets.
+- **What nftables is for**: the firewall. `nft`, `firewalld`, `iptables-nft` and
+  podman's port forwarding use it.
 - **Who can attack**: unprivileged users on the host, and root and other users in
   a container. Both must be able to create a user namespace, or have
   `CAP_NET_ADMIN` already.
 - **How**: by getting network administrator rights inside a namespace and setting
-  up firewall rules or traffic control there.
-- **Possible damage**: 161715 writes to freed memory; Red Hat rates it important
-  and says that it may give more privileges. The other two read freed memory, which
-  may crash the kernel.
-- **Affected, as of 2026-12-30**: Rocky Linux 10: not fixed. Debian 13: 161715 is
-  fixed in 6.12.122; the other two were not checked.
+  up a rule there that announces a related connection (`ct expectation`).
+- **Possible damage**: the kernel writes to freed memory, which may give the
+  attacker more privileges.
+- **Severity**: Red Hat rates it important.
+- **Affected, as of 2026-12-30**: Rocky Linux 10: not fixed. Debian 13: fixed in
+  6.12.122.
 - **Official measure**: update the kernel.
-- **What lsm-guard does**: `make set NETFILTER=block` for 161715, `make set
-  TC=block` for the other two. Unlike `USERNS=block`, these cover users on the
-  host, containers with `CAP_NET_ADMIN`, and namespaces that exist already.
-  In a test, creating a `ct expectation` object, a `prio` qdisc and a `flower`
-  filter was refused to an unprivileged user in a namespace.
-- **Side effects**: see below.
+- **Other measures**: none that we know of, except refusing user namespaces. The
+  code is part of the firewall and cannot be kept from being loaded where a
+  firewall is used.
+- **What lsm-guard does**: `make set NETFILTER=block`. In a test, creating a `ct
+  expectation` was refused to an unprivileged user in a namespace.
+- **Side effects**: see [Side effects of NETFILTER and TC](#side-effects-of-netfilter-and-tc).
+
+### CVE-2026-157833, CVE-2026-157714 (traffic control)
+
+- **What traffic control is for**: the order and the rate of outgoing packets.
+  Most servers use the default and never change it.
+- **Who can attack**: the same as for nftables.
+- **How**: by getting network administrator rights inside a namespace and
+  arranging schedulers (157833) or `flower` filters (157714) there.
+- **Possible damage**: the kernel reads freed memory, and may crash.
+- **Severity**: Red Hat rates both moderate.
+- **Affected, as of 2026-12-30**: Rocky Linux 10: not fixed. Debian was not
+  checked.
+- **Official measure**: update the kernel.
+- **Other measures**: for 157714, keep `cls_flower` from being loaded. For 157833
+  there are too many schedulers to do that.
+- **What lsm-guard does**: `make set TC=block`. In a test, adding a `prio`
+  scheduler and a `flower` filter was refused to an unprivileged user in a
+  namespace.
+- **Side effects**: see [Side effects of NETFILTER and TC](#side-effects-of-netfilter-and-tc).
+
+### CVE-2026-157835 (macvlan), CVE-2026-157836 (macsec), CVE-2026-157698 (br_netfilter)
+
+- **What they are for**: extra addresses on a network card, encryption between
+  hosts of a local network, and firewall rules for bridged packets. Most servers
+  use none of them.
+- **Who can attack**: the same as for nftables.
+- **Possible damage**: 157835 and 157836 free memory twice; 157698 may crash the
+  kernel.
+- **Severity**: Red Hat rates all three moderate.
+- **Affected, as of 2026-12-30**: Rocky Linux 10: not fixed. Debian was not
+  checked.
+- **Official measure**: update the kernel.
+- **Other measures**: keep the modules from being loaded, see
+  [Recommended settings](#recommended-settings). **Recommended over lsm-guard
+  here.** In a test, an unprivileged user in a namespace could then no longer cause
+  `macvlan` and `macsec` to be loaded; before, they could. Podman networks of the
+  type `macvlan` stop working.
+- **What lsm-guard does**: `MODULE=block` keeps containers from causing `macvlan`
+  and `macsec` to be loaded, but **not users on the host**. `NETFILTER` and `TC` do
+  not help.
 
 "Not fixed" for Rocky Linux 10 means that the changelog of
 6.12.0-264.29.1.el10_3 does not mention the CVE. Other distributions were not
@@ -182,13 +239,14 @@ checked.
    running. If this prints nothing, none of them is loaded now:
 
    ```
-   grep -E '^(tun|ip_gre|ip6_gre) ' /proc/modules
+   grep -E '^(tun|ip_gre|ip6_gre|macvlan|macsec|br_netfilter|cls_flower) ' /proc/modules
    ```
 
-   Then, if you use no VPN, virtual machines, rootless containers or GRE tunnels:
+   Then, if you use none of VPNs, virtual machines, rootless containers, GRE tunnels,
+   macvlan networks, macsec and Kubernetes (otherwise leave out what you need):
 
    ```
-   printf 'install %s /bin/false\n' tun ip_gre ip6_gre > /etc/modprobe.d/unused-net.conf
+   printf 'install %s /bin/false\n' tun ip_gre ip6_gre macvlan macsec br_netfilter cls_flower > /etc/modprobe.d/unused-net.conf
    ```
 
 3. **lsm-guard**: leave everything on `watch` for a day or two, look at
@@ -198,7 +256,7 @@ checked.
    |---|---|
    | `PERF=block` | on Rocky Linux 10 the only other way we know to stop login users is to confine them with SELinux, which takes away more and leaves a way through podman |
    | `MODULE=block` | containers rarely need to load a module; buys time against bugs not known yet |
-   | `NETFILTER=block`, `TC=block` | few programs outside the host's root need them, and attacks on the kernel often do |
+   | `NETFILTER=block`, `TC=block` | the only measure we know for 161715 and 157833 with few side effects. Needed most where a web application runs directly on the host, because `USERNS` and `MODULE` do not cover it |
    | `USERNS=watch` | side effects are not fully known. Consider `block` where a container that is not trusted was given `/dev/net/tun` |
 
 ## If you use podman
@@ -206,18 +264,18 @@ checked.
 Are you at risk? On Rocky Linux 10 (podman 6.1.4), without lsm-guard and with no module kept from
 being loaded:
 
-| Who might attack | perf | tun | GRE |
-|---|---|---|---|
-| someone in a container, podman's defaults | no | no | **yes** (low severity) |
-| someone in a container with `--device /dev/net/tun` | no | **yes** | **yes** |
-| someone in a container with `--privileged` | **yes** | **yes** | **yes** |
-| a login user on the host, with or without podman | **yes** | **yes** | **yes** |
+| Who might attack | perf | tun | GRE | nftables, tc, macvlan, macsec |
+|---|---|---|---|---|
+| someone in a container, podman's defaults | no | no | **yes** (low severity) | **yes** |
+| someone in a container with `--device /dev/net/tun` | no | **yes** | **yes** | **yes** |
+| someone in a container with `--privileged` | **yes** | **yes** | **yes** | **yes** |
+| a login user on the host, with or without podman | **yes** | **yes** | **yes** | **yes** |
 
 "Someone in a container" includes the image itself, and whoever breaks into the
 service it runs. This is the same for podman run by root and for rootless podman.
 
-On Debian 13 (podman 5.4.2) with the `apparmor` package installed, none of the
-three can be attacked from inside a container with podman's defaults: it cannot
+On Debian 13 (podman 5.4.2) with the `apparmor` package installed, none of them
+can be attacked from inside a container with podman's defaults: it cannot
 create a user namespace either. Containers created before the package was
 installed are not covered. Other distributions were not checked. To check yours,
 with an image you use:
@@ -228,12 +286,14 @@ podman run --rm IMAGE sh -c 'ls /dev/net/tun; grep Seccomp: /proc/self/status; u
 
 - `ls` finds no `/dev/net/tun`: tun cannot be attacked from inside.
 - `Seccomp:` is 2: seccomp is on, and podman's default profile refuses perf.
-- `unshare` is refused: GRE cannot be attacked from inside. "Not found" only means
+- `unshare` is refused: GRE, nftables, tc, macvlan and macsec cannot be attacked
+  from inside, unless the container was given `CAP_NET_ADMIN`. "Not found" only means
   that the image does not have the command.
 
 - **Podman's defaults**: a container cannot call `perf_event_open()` and does not
   have `/dev/net/tun`, so the perf and tun bugs cannot be attacked from inside it.
-  For GRE, set `MODULE=block` or keep the modules from being loaded.
+  For GRE, macvlan and macsec, set `MODULE=block` or keep the modules from being
+  loaded. For nftables and tc, set `NETFILTER=block` and `TC=block`.
 - **`--privileged`, `--device /dev/net/tun`, `--security-opt seccomp=unconfined`,
   `--cap-add SYS_ADMIN`, `--cap-add PERFMON`**: these take that protection away,
   or part of it. Do not use them for a container that is not
@@ -268,8 +328,10 @@ tun themselves**, whatever their containers are allowed to do.
   - `--network=host`: the container reaches services on 127.0.0.1 of the host, so
     an image that is not trusted can attack them. `-p` is ignored.
 
-With `PERF`, `USERNS` and `MODULE` all set to `block`, rootless podman still
-started containers with its default network.
+- **nftables, tc**: `NETFILTER=block` and `TC=block` keep them from attacking these.
+
+With all five targets set to `block`, rootless podman still started a container
+with its default network. `--network bridge` does not work with `NETFILTER=block`.
 
 ## Use (as root on the host)
 
@@ -311,7 +373,14 @@ container and process names.
 Needs `bpf` in `/sys/kernel/security/lsm` and `/sys/kernel/btf/vmlinux`
 (Rocky Linux 10 and Debian 13 have both).
 
-To update: `git pull && make clean install`. The settings are kept. If the binary
+To update, with the tag of the version you want:
+
+```
+git fetch --tags origin && git checkout v0.2.0 && make clean install
+```
+
+The settings are kept, and new targets start on `watch`. For the few seconds of the
+restart nothing is refused. If the binary
 was built elsewhere, leave out `clean`, which would delete it: copy the new
 binary, then `make install`.
 
