@@ -17,8 +17,13 @@ recreating them.
 | `perf` | `perf_event_open()` | everyone except root on the host |
 | `userns` | creating a user namespace | processes in a container |
 | `module` | autoloading a kernel module | processes in a container |
+| `netfilter` | messages of `nft`, `iptables-nft` and `conntrack` to the kernel | everyone except root on the host |
+| `tc` | changing traffic control (`tc`) | everyone except root on the host |
 
 "Container" means a process in a PID namespace of its own.
+
+`netfilter` and `tc` were added on 2026-12-30 and tried on Rocky Linux 10.3
+(6.12.0-264.29.1.el10_3) only.
 
 ## CVEs it is meant for
 
@@ -122,6 +127,28 @@ attack needs, and from tests that those operations are refused.
   tun, `USERNS=block` does not help with a container that has `CAP_NET_ADMIN`.
 - **Side effects**: see below.
 
+### CVE-2026-161715 (nftables), CVE-2026-157833 and CVE-2026-157714 (traffic control)
+
+- **What they are for**: nftables is the firewall, traffic control decides the
+  order and the rate of packets.
+- **Who can attack**: unprivileged users on the host, and root and other users in
+  a container. Both must be able to create a user namespace, or have
+  `CAP_NET_ADMIN` already.
+- **How**: by getting network administrator rights inside a namespace and setting
+  up firewall rules or traffic control there.
+- **Possible damage**: 161715 writes to freed memory; Red Hat rates it important
+  and says that it may give more privileges. The other two read freed memory, which
+  may crash the kernel.
+- **Affected, as of 2026-12-30**: Rocky Linux 10: not fixed. Debian 13: 161715 is
+  fixed in 6.12.122; the other two were not checked.
+- **Official measure**: update the kernel.
+- **What lsm-guard does**: `make set NETFILTER=block` for 161715, `make set
+  TC=block` for the other two. Unlike `USERNS=block`, these cover users on the
+  host, containers with `CAP_NET_ADMIN`, and namespaces that exist already.
+  In a test, creating a `ct expectation` object, a `prio` qdisc and a `flower`
+  filter was refused to an unprivileged user in a namespace.
+- **Side effects**: see below.
+
 "Not fixed" for Rocky Linux 10 means that the changelog of
 6.12.0-264.29.1.el10_3 does not mention the CVE. Other distributions were not
 checked.
@@ -134,6 +161,17 @@ checked.
   Whether services lose some of their isolation **was not checked**.
 - **`MODULE=block`**: a feature may stop working if a container is the first to
   need its module. Load the module on the host beforehand to allow it.
+
+### Side effects of NETFILTER and TC
+
+- `nft`, `iptables` and `tc` stop working in containers, also in those with
+  `CAP_NET_ADMIN`, such as VPN containers. Reading the rules is refused as well.
+- Rootless podman works with its default network, but not with
+  `--network bridge`.
+- Not affected in our tests: containers run by root (starting, published ports,
+  reaching out), firewalld, and postfix and systemd in a container.
+- Callers without `CAP_NET_ADMIN` are neither refused nor logged: the kernel
+  refuses their changes itself.
 
 ## Recommended settings
 
@@ -160,6 +198,7 @@ checked.
    |---|---|
    | `PERF=block` | on Rocky Linux 10 the only other way we know to stop login users is to confine them with SELinux, which takes away more and leaves a way through podman |
    | `MODULE=block` | containers rarely need to load a module; buys time against bugs not known yet |
+   | `NETFILTER=block`, `TC=block` | few programs outside the host's root need them, and attacks on the kernel often do |
    | `USERNS=watch` | side effects are not fully known. Consider `block` where a container that is not trusted was given `/dev/net/tun` |
 
 ## If you use podman
@@ -285,7 +324,9 @@ built on Rocky Linux 10.
 
 - It protects only while the service runs. If it stops, everything is allowed
   again. With `MAILTO` set, a mail is sent when it cannot start.
-- It is not a fix. Bugs that need none of the three targets are not affected,
+- It starts before the network is up, and so before containers and logins. If it
+  cannot start, they are started without it.
+- It is not a fix. Bugs that need none of these targets are not affected,
   and neither are modules that are already loaded or built in.
 - A module that the kernel loads from a worker thread on behalf of a container
   is not attributed to the container.
