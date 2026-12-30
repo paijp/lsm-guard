@@ -5,6 +5,9 @@
 //   perf    perf_event_open() by anyone but root on the host
 //   userns  a new user namespace, from inside a container
 //   module  autoloading a kernel module, on behalf of a container
+//   netfilter  the netlink socket that nft, iptables-nft and conntrack use,
+//              by anyone but root on the host
+//   tc      changing traffic control (tc), by anyone but root on the host
 //
 // "Container" means a process in a PID namespace of its own. Root in the
 // initial PID namespace is never refused and never reported.
@@ -16,6 +19,10 @@
 #include "lsm-guard.h"
 
 #define EPERM 1
+#define AF_NETLINK 16
+#define NETLINK_ROUTE 0
+#define NETLINK_NETFILTER 12
+#define MAX_MSGS 64		/* in one send(); more are refused, not skipped */
 #define EVENTS_PER_SEC 50	/* a container must not be able to flood the journal */
 
 const volatile int mode[T_MAX];	/* set by the loader before load */
@@ -50,7 +57,7 @@ static __always_inline int may_report(void)
 }
 
 /* report, and decide: 0 = allow, -EPERM = refuse */
-static __always_inline int hit(int target, int container, const char *arg)
+static __always_inline int hit(int target, int container, const char *arg, __u32 msg)
 {
 	int refuse = mode[target] == M_BLOCK;
 	struct task_struct *t;
@@ -65,6 +72,7 @@ static __always_inline int hit(int target, int container, const char *arg)
 			e->pid = bpf_get_current_pid_tgid() >> 32;
 			e->uid = (__u32)bpf_get_current_uid_gid();
 			e->container = container;
+			e->msg = msg;
 			bpf_get_current_comm(e->comm, sizeof(e->comm));
 			e->host[0] = 0;
 			BPF_CORE_READ_STR_INTO(&e->host, t, nsproxy, uts_ns, name.nodename);
@@ -87,19 +95,77 @@ int on_perf(void *ctx)
 
 	if (!c && (__u32)bpf_get_current_uid_gid() == 0)
 		return 0;
-	return hit(T_PERF, c, 0);
+	return hit(T_PERF, c, 0, 0);
 }
 
 SEC("lsm/userns_create")
 int on_userns(void *ctx)
 {
-	return in_container() ? hit(T_USERNS, 1, 0) : 0;
+	return in_container() ? hit(T_USERNS, 1, 0, 0) : 0;
 }
 
 SEC("lsm/kernel_module_request")
 int BPF_PROG(on_module, char *name)
 {
-	return in_container() ? hit(T_MODULE, 1, name) : 0;
+	return in_container() ? hit(T_MODULE, 1, name, 0) : 0;
+}
+
+/* Rights in a user namespace do not count here: only root on the host may. */
+static __always_inline int host_root(int container)
+{
+	return !container && (__u32)bpf_get_current_uid_gid() == 0;
+}
+
+SEC("lsm/socket_create")
+int BPF_PROG(on_netfilter, int family, int type, int protocol, int kern)
+{
+	int c;
+
+	if (kern || family != AF_NETLINK || protocol != NETLINK_NETFILTER)
+		return 0;
+	c = in_container();
+	return host_root(c) ? 0 : hit(T_NETFILTER, c, 0, 0);
+}
+
+/* the rtnetlink messages that change qdiscs, classes, filters, actions, chains */
+static __always_inline int is_tc(__u16 t)
+{
+	return t == 36 || t == 37 || t == 40 || t == 41 || t == 44 || t == 45 ||
+	       t == 48 || t == 49 || t == 100 || t == 101;
+}
+
+SEC("lsm/netlink_send")
+int BPF_PROG(on_tc, struct sock *sk, struct sk_buff *skb)
+{
+	unsigned char *data;
+	struct nlmsghdr h;
+	__u32 left, step;
+	int c, i;
+
+	if (sk->sk_protocol != NETLINK_ROUTE)
+		return 0;
+	c = in_container();
+	if (host_root(c))
+		return 0;
+	data = skb->data;
+	left = skb->len;
+	/* walk the messages as netlink_rcv_skb() does */
+	for (i = 0; i < MAX_MSGS; i++) {
+		if (left < sizeof(h))
+			return 0;
+		if (bpf_probe_read_kernel(&h, sizeof(h), data))
+			break;
+		if (h.nlmsg_len < sizeof(h) || h.nlmsg_len > left)
+			return 0;
+		if (is_tc(h.nlmsg_type))
+			return hit(T_TC, c, 0, h.nlmsg_type);
+		step = (h.nlmsg_len + 3) & ~3U;
+		if (step >= left)
+			return 0;
+		data += step;
+		left -= step;
+	}
+	return hit(T_TC, c, 0, 0);	/* could not see all of it */
 }
 
 char LICENSE[] SEC("license") = "GPL";

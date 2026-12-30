@@ -2,7 +2,8 @@
 // lsm-guard loader: attach the BPF LSM programs and log each hit to stdout
 // (the journal, under systemd). Refusals also run the notify helper.
 //
-//   lsm-guard perf=MODE userns=MODE module=MODE      MODE: off | watch | block
+//   lsm-guard perf=MODE userns=MODE module=MODE netfilter=MODE tc=MODE
+//                                                   MODE: off | watch | block
 //
 // The programs stay attached only while this process runs.
 #include <errno.h>
@@ -20,7 +21,7 @@
 #define READY  "/run/lsm-guard.ready"
 #define NOTIFY "/usr/local/lib/lsm-guard/notify"
 
-static const char *const targets[T_MAX] = { "perf", "userns", "module" };
+static const char *const targets[T_MAX] = { "perf", "userns", "module", "netfilter", "tc" };
 static const char *const modes[] = { "off", "watch", "block" };
 static volatile sig_atomic_t stop;
 
@@ -76,6 +77,8 @@ static int on_event(void *ctx, void *data, size_t len)
 	       e.uid, e.pid, clean(e.comm, sizeof(e.comm)));
 	if (e.target == T_MODULE)
 		printf(" module=%s", clean(e.arg, sizeof(e.arg)));
+	if (e.target == T_TC)
+		printf(" msg=%u", e.msg);
 	putchar('\n');
 	if (e.refused)
 		notify();
@@ -110,12 +113,12 @@ int main(int argc, char **argv)
 {
 	struct lsm_guard_bpf *skel;
 	struct ring_buffer *rb = NULL;
-	int mode[T_MAX] = { M_OFF, M_OFF, M_OFF };
+	int mode[T_MAX] = { M_OFF };
 	unsigned long long told = 0;
 	int err, i;
 
 	if (parse(argc, argv, mode)) {
-		fprintf(stderr, "usage: lsm-guard perf=MODE userns=MODE module=MODE  (off|watch|block)\n");
+		fprintf(stderr, "usage: lsm-guard perf=MODE userns=MODE module=MODE netfilter=MODE tc=MODE  (off|watch|block)\n");
 		return 2;
 	}
 	setvbuf(stdout, NULL, _IOLBF, 0);
@@ -134,6 +137,8 @@ int main(int argc, char **argv)
 	bpf_program__set_autoload(skel->progs.on_perf, mode[T_PERF] != M_OFF);
 	bpf_program__set_autoload(skel->progs.on_userns, mode[T_USERNS] != M_OFF);
 	bpf_program__set_autoload(skel->progs.on_module, mode[T_MODULE] != M_OFF);
+	bpf_program__set_autoload(skel->progs.on_netfilter, mode[T_NETFILTER] != M_OFF);
+	bpf_program__set_autoload(skel->progs.on_tc, mode[T_TC] != M_OFF);
 	err = lsm_guard_bpf__load(skel);
 	if (!err)
 		err = lsm_guard_bpf__attach(skel);
@@ -147,8 +152,10 @@ int main(int argc, char **argv)
 		fprintf(stderr, "ring buffer failed: %s\n", strerror(errno));
 		goto out;
 	}
-	printf("LSM-GUARD started perf=%s userns=%s module=%s\n",
-	       modes[mode[T_PERF]], modes[mode[T_USERNS]], modes[mode[T_MODULE]]);
+	printf("LSM-GUARD started");
+	for (i = 0; i < T_MAX; i++)
+		printf(" %s=%s", targets[i], modes[mode[i]]);
+	putchar('\n');
 	close(open(READY, O_WRONLY | O_CREAT | O_TRUNC, 0644));
 
 	while (!stop) {

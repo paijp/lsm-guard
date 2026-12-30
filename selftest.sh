@@ -5,7 +5,7 @@ set -u
 cd "$(dirname "$0")" || exit 1
 [ -e /run/lsm-guard.ready ] || { echo "lsm-guard is not running"; exit 1; }
 m() { tr '\0' '\n' <"/proc/$(systemctl show -p MainPID --value lsm-guard)/cmdline" | sed -n "s/^$1=//p"; }
-for t in perf userns module; do
+for t in perf userns module netfilter tc; do
 	case $(m $t) in off|watch|block) ;; *) echo "cannot read the mode of $t"; exit 1 ;; esac
 done
 bad=0
@@ -21,6 +21,8 @@ ct() { unshare --pid --fork --mount-proc "$@"; }	# stands in for a container
 # nobody must be able to read it, wherever this directory is
 install -m 644 selftest-perf.py /run/lsm-guard-perf.py || exit 1
 PERF="python3 /run/lsm-guard-perf.py"
+install -m 644 selftest-netlink.py /run/lsm-guard-netlink.py || exit 1
+NL="python3 /run/lsm-guard-netlink.py"
 check "perf, host root" allowed $PERF
 # Debian refuses this by itself when perf_event_paranoid is 3 or more; then
 # only "block" says anything about lsm-guard, and not even that for sure.
@@ -34,6 +36,14 @@ check "userns, host root" allowed unshare -U true
 check "userns, host user" allowed runuser -u nobody -- unshare -U true
 check "userns, container root" "$(want userns)" ct unshare -U true
 rm -f /run/lsm-guard-perf.py
+for t in netfilter tc; do
+	check "$t, host root" allowed $NL $t
+	check "$t, host user" "$(want $t)" runuser -u nobody -- $NL $t
+	check "$t, container root" "$(want $t)" ct $NL $t
+done
+for t in tc-second tc-many; do check "$t, container root" "$(want tc)" ct $NL $t; done
+check "other route messages, container" allowed ct $NL route
+unlink /run/lsm-guard-netlink.py
 # An address family nobody has: socket() asks for net-pf-27 and fails either
 # way, so look at the log instead of the result.
 if [ "$(m module)" != off ]; then
