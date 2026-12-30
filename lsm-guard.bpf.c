@@ -5,7 +5,7 @@
 //   perf    perf_event_open() by anyone but root on the host
 //   userns  a new user namespace, from inside a container
 //   module  autoloading a kernel module, on behalf of a container
-//   netfilter  the netlink socket that nft, iptables-nft and conntrack use,
+//   netfilter  messages of nft, iptables-nft and conntrack to the kernel,
 //              by anyone but root on the host
 //   tc      changing traffic control (tc), by anyone but root on the host
 //
@@ -20,7 +20,6 @@
 
 #define EPERM 1
 #define CAP_NET_ADMIN 12
-#define AF_NETLINK 16
 #define NETLINK_ROUTE 0
 #define NETLINK_NETFILTER 12
 #define MAX_MSGS 64		/* in one send(); more are refused, not skipped */
@@ -112,9 +111,10 @@ int BPF_PROG(on_module, char *name)
 }
 
 /* Rights in a user namespace do not count here: only root on the host may.
- * Without CAP_NET_ADMIN in any namespace the kernel refuses changes itself, also
- * later through this socket, because it checks who opened it as well
- * (netlink_net_capable). systemd in a container opens one at every start. */
+ * Who has no CAP_NET_ADMIN in any namespace at this moment is refused by the
+ * kernel itself (netlink_net_capable checks the sender), so there is nothing to
+ * report. This holds when sending, not when opening the socket: that check is
+ * skipped for messages with an explicit address. */
 static __always_inline int no_concern(int container)
 {
 	struct task_struct *t = bpf_get_current_task_btf();
@@ -124,12 +124,12 @@ static __always_inline int no_concern(int container)
 	return !(BPF_CORE_READ(t, cred, cap_effective.val) & (1ULL << CAP_NET_ADMIN));
 }
 
-SEC("lsm/socket_create")
-int BPF_PROG(on_netfilter, int family, int type, int protocol, int kern)
+SEC("lsm/netlink_send")
+int BPF_PROG(on_netfilter, struct sock *sk, struct sk_buff *skb)
 {
 	int c;
 
-	if (kern || family != AF_NETLINK || protocol != NETLINK_NETFILTER)
+	if (sk->sk_protocol != NETLINK_NETFILTER)
 		return 0;
 	c = in_container();
 	return no_concern(c) ? 0 : hit(T_NETFILTER, c, 0, 0);

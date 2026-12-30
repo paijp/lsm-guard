@@ -42,6 +42,8 @@ for t in netfilter tc; do
 	check "$t, host user in a namespace" "$(want $t)" runuser -u nobody -- unshare -Urn $NL $t
 	check "$t, container root" "$(want $t)" ct $NL $t
 done
+check "netfilter-late, container root" "$(want netfilter)" ct $NL netfilter-late
+check "netfilter-late, user in a namespace" "$(want netfilter)" runuser -u nobody -- unshare -Urn $NL netfilter-late
 for t in tc-second tc-many; do check "$t, container root" "$(want tc)" ct $NL $t; done
 check "other route messages, container" allowed ct $NL route
 unlink /run/lsm-guard-netlink.py
