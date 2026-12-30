@@ -38,7 +38,8 @@ check "userns, container root" "$(want userns)" ct unshare -U true
 rm -f /run/lsm-guard-perf.py
 for t in netfilter tc; do
 	check "$t, host root" allowed $NL $t
-	check "$t, host user" "$(want $t)" runuser -u nobody -- $NL $t
+	check "$t, host user without rights" allowed runuser -u nobody -- $NL $t
+	check "$t, host user in a namespace" "$(want $t)" runuser -u nobody -- unshare -Urn $NL $t
 	check "$t, container root" "$(want $t)" ct $NL $t
 done
 for t in tc-second tc-many; do check "$t, container root" "$(want tc)" ct $NL $t; done

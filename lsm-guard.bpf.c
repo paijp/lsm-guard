@@ -19,6 +19,7 @@
 #include "lsm-guard.h"
 
 #define EPERM 1
+#define CAP_NET_ADMIN 12
 #define AF_NETLINK 16
 #define NETLINK_ROUTE 0
 #define NETLINK_NETFILTER 12
@@ -110,10 +111,17 @@ int BPF_PROG(on_module, char *name)
 	return in_container() ? hit(T_MODULE, 1, name, 0) : 0;
 }
 
-/* Rights in a user namespace do not count here: only root on the host may. */
-static __always_inline int host_root(int container)
+/* Rights in a user namespace do not count here: only root on the host may.
+ * Without CAP_NET_ADMIN in any namespace the kernel refuses changes itself, also
+ * later through this socket, because it checks who opened it as well
+ * (netlink_net_capable). systemd in a container opens one at every start. */
+static __always_inline int no_concern(int container)
 {
-	return !container && (__u32)bpf_get_current_uid_gid() == 0;
+	struct task_struct *t = bpf_get_current_task_btf();
+
+	if (!container && (__u32)bpf_get_current_uid_gid() == 0)
+		return 1;
+	return !(BPF_CORE_READ(t, cred, cap_effective.val) & (1ULL << CAP_NET_ADMIN));
 }
 
 SEC("lsm/socket_create")
@@ -124,7 +132,7 @@ int BPF_PROG(on_netfilter, int family, int type, int protocol, int kern)
 	if (kern || family != AF_NETLINK || protocol != NETLINK_NETFILTER)
 		return 0;
 	c = in_container();
-	return host_root(c) ? 0 : hit(T_NETFILTER, c, 0, 0);
+	return no_concern(c) ? 0 : hit(T_NETFILTER, c, 0, 0);
 }
 
 /* the rtnetlink messages that change qdiscs, classes, filters, actions, chains */
@@ -145,7 +153,7 @@ int BPF_PROG(on_tc, struct sock *sk, struct sk_buff *skb)
 	if (sk->sk_protocol != NETLINK_ROUTE)
 		return 0;
 	c = in_container();
-	if (host_root(c))
+	if (no_concern(c))
 		return 0;
 	data = skb->data;
 	left = skb->len;
