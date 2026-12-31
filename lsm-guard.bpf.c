@@ -265,6 +265,11 @@ int BPF_PROG(on_sockopt, struct socket *sock, int level, int opt)
 	if (!bad_option(level, opt, BPF_CORE_READ(sock, sk, sk_protocol) == 17))
 		return 0;
 	c = in_container();
+	/* name servers use SO_REUSEPORT: allow services on the host that were given
+	 * the right to use low ports */
+	if (level == 1 && opt == 15 && !c && !own_userns() &&
+	    BPF_CORE_READ(bpf_get_current_task_btf(), cred, cap_effective.val) & (1ULL << 10))
+		return 0;
 	return host_root(c) ? 0 : hit(T_SOCKOPT, c, 0, level << 16 | opt);
 }
 
