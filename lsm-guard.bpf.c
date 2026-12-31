@@ -188,7 +188,7 @@ const volatile __u64 node_stat;	/* address of vm_node_stat, set by the loader */
 const volatile __u64 pin_max;
 __u64 pin_peak;
 
-static __always_inline int pinning(void)
+static __always_inline int pinning(__s64 want)
 {
 	__s64 got = 0, back = 0, now;
 	int c;
@@ -197,10 +197,11 @@ static __always_inline int pinning(void)
 		bpf_core_enum_value(enum node_stat_item, NR_FOLL_PIN_ACQUIRED)));
 	bpf_probe_read_kernel(&back, sizeof(back), (void *)(node_stat + 8 *
 		bpf_core_enum_value(enum node_stat_item, NR_FOLL_PIN_RELEASED)));
-	now = got - back;
+	/* count what this call asks for: some callers pin it all in one call */
+	now = got - back + (want > 0 ? want : 0);
 	if (now > (__s64)pin_peak)
 		pin_peak = now;
-	if (now < (__s64)pin_max)
+	if (now <= (__s64)pin_max)
 		return 0;
 	c = in_container();
 	if (hit(T_PIN, c, 0, now > 0xffffffffLL ? 0xffffffff : now))
@@ -209,12 +210,15 @@ static __always_inline int pinning(void)
 }
 
 SEC("fentry/pin_user_pages_fast")
-int BPF_PROG(on_pin_fast) { return pinning(); }
+int BPF_PROG(on_pin_fast, unsigned long start, int nr) { return pinning(nr); }
 SEC("fentry/pin_user_pages")
-int BPF_PROG(on_pin) { return pinning(); }
+int BPF_PROG(on_pin, unsigned long start, unsigned long nr) { return pinning(nr); }
 SEC("fentry/pin_user_pages_remote")
-int BPF_PROG(on_pin_remote) { return pinning(); }
+int BPF_PROG(on_pin_remote, struct mm_struct *mm, unsigned long start, unsigned long nr)
+{
+	return pinning(nr);
+}
 SEC("fentry/pin_user_pages_unlocked")
-int BPF_PROG(on_pin_unlocked) { return pinning(); }
+int BPF_PROG(on_pin_unlocked, unsigned long start, unsigned long nr) { return pinning(nr); }
 
 char LICENSE[] SEC("license") = "GPL";

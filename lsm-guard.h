@@ -12,7 +12,7 @@ struct lg_event {
 	__u32 pid;		/* in the host's PID namespace */
 	__u32 uid;		/* in the host's user namespace */
 	__u32 container;	/* 1: in a PID namespace of its own */
-	__u32 msg;		/* T_TC: the rtnetlink message type; T_PIN: pages pinned */
+	__u32 msg;		/* T_TC: the rtnetlink message type; T_PIN: pages pinned + asked for */
 	char comm[16];
 	char host[32];		/* UTS host name of the caller */
 	char arg[56];		/* T_MODULE: the module asked for */
