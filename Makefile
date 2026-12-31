@@ -13,7 +13,7 @@ ARCH := $(shell uname -m | sed 's/x86_64/x86/; s/aarch64/arm64/')
 help:
 	@printf "  make install                 build, and start with every target on watch\n"
 	@printf "  make set PERF=block          change a mode, off|watch|block, of\n"
-	@printf "                               PERF USERNS MODULE NETFILTER TC\n"
+	@printf "                               PERF USERNS MODULE NETFILTER TC PIN\n"
 	@printf "  make set MAILTO=you@example  mail on a refusal (at most every 10 min)\n"
 	@printf "                               and when the guard cannot run\n"
 	@printf "  make status | log | summary  summary counts hits\n"
@@ -48,23 +48,24 @@ install:
 	install -D -m 755 lsm-guard $(LIB)/lsm-guard
 	install -m 755 notify $(LIB)/notify
 	install -m 644 lsm-guard.service lsm-guard-down.service $(UNIT)/
-	[ -e $(CONF) ] || printf 'PERF=watch\nUSERNS=watch\nMODULE=watch\nNETFILTER=watch\nTC=watch\n' > $(CONF)
+	[ -e $(CONF) ] || printf 'PERF=watch\nUSERNS=watch\nMODULE=watch\nNETFILTER=watch\nTC=watch\nPIN=watch\n' > $(CONF)
 	systemctl daemon-reload
 	systemctl enable lsm-guard.service
 	systemctl restart lsm-guard.service
 	@$(MAKE) --no-print-directory status
 
 set:
-	@for kv in $(foreach k,PERF USERNS MODULE NETFILTER TC,$(if $($(k)),$(k)=$($(k)))); do \
+	@for kv in $(foreach k,PERF USERNS MODULE NETFILTER TC PIN,$(if $($(k)),$(k)=$($(k)))); do \
 	  case $$kv in *=off|*=watch|*=block) ;; *) echo "bad mode: $$kv"; exit 1 ;; esac; \
 	  sed -i "/^$${kv%%=*}=/d" $(CONF); echo "$$kv" >> $(CONF); done
+	@$(if $(PINMAX),sed -i '/^PINMAX=/d' $(CONF); echo 'PINMAX=$(PINMAX)' >> $(CONF))
 	@$(if $(MAILTO),sed -i '/^MAILTO=/d' $(CONF); echo 'MAILTO=$(MAILTO)' >> $(CONF))
 	systemctl reset-failed lsm-guard.service 2>/dev/null || true
 	systemctl restart lsm-guard.service
 	@$(MAKE) --no-print-directory status
 
 status:
-	@grep -E '^(PERF|USERNS|MODULE|NETFILTER|TC|MAILTO)=' $(CONF)
+	@grep -E '^(PERF|USERNS|MODULE|NETFILTER|TC|PIN|PINMAX|MAILTO)=' $(CONF)
 	@echo "service: $$(systemctl is-active lsm-guard) $$([ -e /run/lsm-guard.ready ] && echo attached || echo 'NOT attached')"
 
 log:

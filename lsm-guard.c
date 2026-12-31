@@ -3,6 +3,7 @@
 // (the journal, under systemd). Refusals also run the notify helper.
 //
 //   lsm-guard perf=MODE userns=MODE module=MODE netfilter=MODE tc=MODE
+//             pin=MODE pinmax=N
 //                                                   MODE: off | watch | block
 //
 // The programs stay attached only while this process runs.
@@ -10,6 +11,7 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
@@ -21,9 +23,10 @@
 #define READY  "/run/lsm-guard.ready"
 #define NOTIFY "/usr/local/lib/lsm-guard/notify"
 
-static const char *const targets[T_MAX] = { "perf", "userns", "module", "netfilter", "tc" };
+static const char *const targets[T_MAX] = { "perf", "userns", "module", "netfilter", "tc", "pin" };
 static const char *const modes[] = { "off", "watch", "block" };
 static volatile sig_atomic_t stop;
+static unsigned long long pinmax = 100000;
 
 static void on_signal(int sig) { (void)sig; stop = 1; }
 
@@ -79,10 +82,29 @@ static int on_event(void *ctx, void *data, size_t len)
 		printf(" module=%s", clean(e.arg, sizeof(e.arg)));
 	if (e.target == T_TC)
 		printf(" msg=%u", e.msg);
+	if (e.target == T_PIN)
+		printf(" pinned=%u", e.msg);
 	putchar('\n');
 	if (e.refused)
 		notify();
 	return 0;
+}
+
+/* the address of a kernel variable, 0 if it cannot be found */
+static unsigned long long ksym(const char *want)
+{
+	char name[256];
+	unsigned long long addr, found = 0;
+	FILE *f = fopen("/proc/kallsyms", "r");
+
+	while (f && fscanf(f, "%llx %*c %255s%*[^\n]", &addr, name) == 2)
+		if (!strcmp(name, want)) {
+			found = addr;
+			break;
+		}
+	if (f)
+		fclose(f);
+	return found;
 }
 
 static int parse(int argc, char **argv, int *mode)
@@ -97,6 +119,14 @@ static int parse(int argc, char **argv, int *mode)
 		if (!eq)
 			return -1;
 		len = eq - argv[i];
+		if (len == 6 && !strncmp(argv[i], "pinmax", 6)) {
+			char *end;
+
+			pinmax = strtoull(eq + 1, &end, 10);
+			if (*end || pinmax < 1 || pinmax > 500000)
+				return -1;
+			continue;
+		}
 		for (t = 0; t < T_MAX; t++)
 			if (strlen(targets[t]) == len && !strncmp(argv[i], targets[t], len))
 				break;
@@ -118,7 +148,7 @@ int main(int argc, char **argv)
 	int err, i;
 
 	if (parse(argc, argv, mode)) {
-		fprintf(stderr, "usage: lsm-guard perf=MODE userns=MODE module=MODE netfilter=MODE tc=MODE  (off|watch|block)\n");
+		fprintf(stderr, "usage: lsm-guard perf=MODE userns=MODE module=MODE netfilter=MODE tc=MODE pin=MODE pinmax=1-500000  (off|watch|block)\n");
 		return 2;
 	}
 	setvbuf(stdout, NULL, _IOLBF, 0);
@@ -139,6 +169,18 @@ int main(int argc, char **argv)
 	bpf_program__set_autoload(skel->progs.on_module, mode[T_MODULE] != M_OFF);
 	bpf_program__set_autoload(skel->progs.on_netfilter, mode[T_NETFILTER] != M_OFF);
 	bpf_program__set_autoload(skel->progs.on_tc, mode[T_TC] != M_OFF);
+	if (mode[T_PIN] != M_OFF) {
+		skel->rodata->pin_max = pinmax;
+		skel->rodata->node_stat = ksym("vm_node_stat");
+		if (!skel->rodata->node_stat) {
+			fprintf(stderr, "pin: vm_node_stat not found, this target is off\n");
+			mode[T_PIN] = M_OFF;
+		}
+	}
+	bpf_program__set_autoload(skel->progs.on_pin, mode[T_PIN] != M_OFF);
+	bpf_program__set_autoload(skel->progs.on_pin_fast, mode[T_PIN] != M_OFF);
+	bpf_program__set_autoload(skel->progs.on_pin_remote, mode[T_PIN] != M_OFF);
+	bpf_program__set_autoload(skel->progs.on_pin_unlocked, mode[T_PIN] != M_OFF);
 	err = lsm_guard_bpf__load(skel);
 	if (!err)
 		err = lsm_guard_bpf__attach(skel);
@@ -171,6 +213,7 @@ int main(int argc, char **argv)
 			told = skel->bss->dropped;
 		}
 	}
+	printf("LSM-GUARD stopped pin-peak=%llu\n", (unsigned long long)skel->bss->pin_peak);
 out:
 	unlink(READY);
 	ring_buffer__free(rb);

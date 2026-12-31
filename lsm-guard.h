@@ -3,7 +3,7 @@
 #ifndef LSM_GUARD_H
 #define LSM_GUARD_H
 
-enum { T_PERF, T_USERNS, T_MODULE, T_NETFILTER, T_TC, T_MAX };
+enum { T_PERF, T_USERNS, T_MODULE, T_NETFILTER, T_TC, T_PIN, T_MAX };
 enum { M_OFF, M_WATCH, M_BLOCK };
 
 struct lg_event {
@@ -12,7 +12,7 @@ struct lg_event {
 	__u32 pid;		/* in the host's PID namespace */
 	__u32 uid;		/* in the host's user namespace */
 	__u32 container;	/* 1: in a PID namespace of its own */
-	__u32 msg;		/* T_TC: the rtnetlink message type */
+	__u32 msg;		/* T_TC: the rtnetlink message type; T_PIN: pages pinned */
 	char comm[16];
 	char host[32];		/* UTS host name of the caller */
 	char arg[56];		/* T_MODULE: the module asked for */
