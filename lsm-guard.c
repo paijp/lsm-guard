@@ -201,8 +201,6 @@ int main(int argc, char **argv)
 	USE(on_ethtool, T_ETHTOOL);
 	USE(on_ethtool32, T_ETHTOOL);
 	USE(on_ethtool_nl, T_ETHTOOL);
-	USE(on_chroot, T_CHROOT);
-	USE(on_fork, T_CHROOT);
 	USE(on_enter, T_CHROOT);
 	for (i = 0; i < T_MAX; i++)
 		skel->rodata->mode[i] = mode[i];

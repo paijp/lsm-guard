@@ -13,7 +13,7 @@
 //   ipsec   IPsec (xfrm) settings, by anyone but root on the host
 //   ipv6    IPv6 sockets and routes, inside a user namespace of one's own
 //   ethtool ethtool requests, inside a user namespace of one's own
-//   chroot  entering a user namespace after a chroot()
+//   chroot  entering a user namespace while in a chroot
 //   pin     pinning pages of memory (direct I/O and the like) while too many are
 //           pinned already; block kills the program
 //
@@ -377,28 +377,28 @@ int BPF_PROG(on_ethtool_nl, struct sock *sk, struct sk_buff *skb)
 	return has_message(skb, id, id, 0) ? hit(T_ETHTOOL, in_container(), 0, 0) : 0;
 }
 
-/* A mark on whoever called chroot(), passed on to its children. It is never taken
- * away; the kernel drops it with the task. Who did it before lsm-guard started has none. */
-struct {
-	__uint(type, BPF_MAP_TYPE_TASK_STORAGE);
-	__uint(map_flags, BPF_F_NO_PREALLOC);
-	__type(key, int);
-	__type(value, int);
-} chrooted SEC(".maps");
-
-SEC("lsm/path_chroot")
-int BPF_PROG(on_chroot, const struct path *path)
+/* Is the root directory of this task another one than that of its mount namespace?
+ * Goes up from it as /proc/PID/root does (__prepend_path() in fs/d_path.c), from mount
+ * to mount. That path is "/" only if every step starts at the top of a mount. Only who
+ * may mount or chroot can change what is read here. */
+static __always_inline int chrooted(void)
 {
-	bpf_task_storage_get(&chrooted, bpf_get_current_task_btf(), 0, BPF_LOCAL_STORAGE_GET_F_CREATE);
-	return 0;
-}
+	struct task_struct *t = bpf_get_current_task_btf();
+	struct dentry *dentry = BPF_CORE_READ(t, fs, root.dentry);
+	struct vfsmount *root = BPF_CORE_READ(t, fs, root.mnt);
+	struct mount *mnt = container_of(root, struct mount, mnt), *parent;
+	int i;
 
-SEC("lsm/task_alloc")
-int BPF_PROG(on_fork, struct task_struct *task, unsigned long clone_flags)
-{
-	if (bpf_task_storage_get(&chrooted, bpf_get_current_task_btf(), 0, 0))
-		bpf_task_storage_get(&chrooted, task, 0, BPF_LOCAL_STORAGE_GET_F_CREATE);
-	return 0;
+	for (i = 0; i < 32; i++) {
+		if (dentry != BPF_CORE_READ(mnt, mnt.mnt_root))
+			return 1;
+		parent = BPF_CORE_READ(mnt, mnt_parent);
+		if (parent == mnt)	/* the top: of this namespace, or of something unmounted? */
+			return mnt != BPF_CORE_READ(t, nsproxy, mnt_ns, root);
+		dentry = BPF_CORE_READ(mnt, mnt_mountpoint);
+		mnt = parent;
+	}
+	return 1;	/* too deep to tell */
 }
 
 /* setns() asks for CAP_SYS_ADMIN in the user namespace to enter. As in the fixed kernel,
@@ -408,7 +408,7 @@ int BPF_PROG(on_enter, const struct cred *cred, struct user_namespace *ns, int c
 {
 	if (cap != 21 || cred->user_ns == ns || cred->cap_effective.val & (1ULL << 18))
 		return 0;
-	if (!bpf_task_storage_get(&chrooted, bpf_get_current_task_btf(), 0, 0))
+	if (!chrooted())
 		return 0;
 	return hit(T_CHROOT, in_container(), 0, 0);
 }
