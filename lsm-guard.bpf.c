@@ -8,6 +8,12 @@
 //   netfilter  messages of nft, iptables-nft and conntrack to the kernel,
 //              by anyone but root on the host
 //   tc      changing traffic control (tc), by anyone but root on the host
+//   sockopt socket options that servers rarely need, by anyone but root on the host
+//   mptcp   opening an MPTCP socket, by anyone but root on the host
+//   ipsec   IPsec (xfrm) settings, by anyone but root on the host
+//   ipv6    IPv6 sockets and routes, inside a user namespace of one's own
+//   ethtool ethtool requests, inside a user namespace of one's own
+//   chroot  entering a user namespace after a chroot()
 //   pin     pinning pages of memory (direct I/O and the like) while too many are
 //           pinned already; block kills the program
 //
@@ -89,6 +95,11 @@ static __always_inline int hit(int target, int container, const char *arg, __u32
 	return refuse ? -EPERM : 0;
 }
 
+static __always_inline int host_root(int container)
+{
+	return !container && (__u32)bpf_get_current_uid_gid() == 0;
+}
+
 /* The arguments of this hook differ between kernel versions; none are used. */
 SEC("lsm/perf_event_open")
 int on_perf(void *ctx)
@@ -109,7 +120,9 @@ int on_userns(void *ctx)
 SEC("lsm/kernel_module_request")
 int BPF_PROG(on_module, char *name)
 {
-	return in_container() ? hit(T_MODULE, 1, name, 0) : 0;
+	int c = in_container();
+
+	return host_root(c) ? 0 : hit(T_MODULE, c, name, 0);
 }
 
 /* Rights in a user namespace do not count here: only root on the host may.
@@ -224,5 +237,175 @@ int BPF_PROG(on_pin_remote, struct mm_struct *mm, unsigned long start, unsigned 
 }
 SEC("fentry/pin_user_pages_unlocked")
 int BPF_PROG(on_pin_unlocked, unsigned long start, unsigned long nr) { return pinning(nr); }
+
+/* A user namespace that is not the first one: whoever made it has rights in it. */
+static __always_inline int own_userns(void)
+{
+	struct task_struct *t = bpf_get_current_task_btf();
+
+	return BPF_CORE_READ(t, cred, user_ns, level) > 0;
+}
+
+static __always_inline int bad_option(int level, int opt, int udp)
+{
+	if (level == 1)		/* SOL_SOCKET */
+		return opt == 51 || opt == 52 ||	/* SO_ATTACH_REUSEPORT_CBPF, _EBPF */
+		       opt == 53 ||			/* SO_CNX_ADVICE */
+		       opt == 60 ||			/* SO_ZEROCOPY */
+		       (opt == 15 && udp);		/* SO_REUSEPORT */
+	/* IPPROTO_IP, IPPROTO_IPV6: multicast routing, MRT_BASE and up */
+	return (level == 0 || level == 41) && opt >= 200 && opt <= 212;
+}
+
+SEC("lsm/socket_setsockopt")
+int BPF_PROG(on_sockopt, struct socket *sock, int level, int opt)
+{
+	int c;
+
+	if (!bad_option(level, opt, BPF_CORE_READ(sock, sk, sk_protocol) == 17))
+		return 0;
+	c = in_container();
+	return host_root(c) ? 0 : hit(T_SOCKOPT, c, 0, level << 16 | opt);
+}
+
+/* The errors are those of a kernel without the protocol: programs fall back to others. */
+SEC("lsm/socket_create")
+int BPF_PROG(on_mptcp, int family, int type, int protocol, int kern)
+{
+	int c;
+
+	if (kern || protocol != 262)	/* IPPROTO_MPTCP */
+		return 0;
+	c = in_container();
+	return host_root(c) || !hit(T_MPTCP, c, 0, 0) ? 0 : -92;	/* ENOPROTOOPT */
+}
+
+SEC("lsm/socket_create")
+int BPF_PROG(on_ipv6, int family, int type, int protocol, int kern)
+{
+	if (kern || family != 10 || !own_userns())	/* AF_INET6 */
+		return 0;
+	return hit(T_IPV6, in_container(), 0, 0) ? -97 : 0;	/* EAFNOSUPPORT */
+}
+
+SEC("lsm/netlink_send")
+int BPF_PROG(on_ipsec, struct sock *sk, struct sk_buff *skb)
+{
+	int c;
+
+	if (sk->sk_protocol != 6)	/* NETLINK_XFRM */
+		return 0;
+	c = in_container();
+	return no_concern(c) ? 0 : hit(T_IPSEC, c, 0, 0);
+}
+
+/* 1 if a message has one of two types (and this family, if one is given), or if there
+ * are too many to look at. Walks them as netlink_rcv_skb() does. */
+static __always_inline int has_message(struct sk_buff *skb, __u16 a, __u16 b, __u8 family)
+{
+	unsigned char *data = skb->data;
+	__u32 left = skb->len, step;
+	struct nlmsghdr h;
+	__u8 f;
+	int i;
+
+	for (i = 0; i < MAX_MSGS; i++) {
+		if (left < sizeof(h))
+			return 0;
+		if (bpf_probe_read_kernel(&h, sizeof(h), data))
+			return 1;
+		if (h.nlmsg_len < sizeof(h) || h.nlmsg_len > left)
+			return 0;
+		if (h.nlmsg_type == a || h.nlmsg_type == b) {
+			f = 0;
+			bpf_probe_read_kernel(&f, 1, data + sizeof(h));
+			if (!family || f == family)
+				return 1;
+		}
+		step = (h.nlmsg_len + 3) & ~3U;
+		if (step >= left)
+			return 0;
+		data += step;
+		left -= step;
+	}
+	return 1;
+}
+
+SEC("lsm/netlink_send")
+int BPF_PROG(on_route6, struct sock *sk, struct sk_buff *skb)
+{
+	if (sk->sk_protocol != NETLINK_ROUTE || !own_userns())
+		return 0;
+	/* RTM_NEWROUTE, RTM_DELROUTE */
+	return has_message(skb, 24, 25, 10) ? hit(T_IPV6, in_container(), 0, 0) : 0;
+}
+
+/* ethtool has two ways in: an ioctl and a generic netlink family. What the ioctl asks
+ * for is in the memory of the program, which can change it after a check, so all of it
+ * is refused. */
+const volatile __u64 ethtool_family;	/* address of ethtool_genl_family, set by the loader */
+
+SEC("lsm/file_ioctl")
+int BPF_PROG(on_ethtool, struct file *file, unsigned int cmd)
+{
+	if (cmd != 0x8946 || !own_userns())	/* SIOCETHTOOL */
+		return 0;
+	return hit(T_ETHTOOL, in_container(), 0, 0);
+}
+
+SEC("lsm/file_ioctl_compat")
+int BPF_PROG(on_ethtool32, struct file *file, unsigned int cmd)
+{
+	if (cmd != 0x8946 || !own_userns())
+		return 0;
+	return hit(T_ETHTOOL, in_container(), 0, 0);
+}
+
+SEC("lsm/netlink_send")
+int BPF_PROG(on_ethtool_nl, struct sock *sk, struct sk_buff *skb)
+{
+	int id;
+
+	if (sk->sk_protocol != 16 || !own_userns())	/* NETLINK_GENERIC */
+		return 0;
+	id = BPF_CORE_READ((struct genl_family *)ethtool_family, id);
+	return has_message(skb, id, id, 0) ? hit(T_ETHTOOL, in_container(), 0, 0) : 0;
+}
+
+/* A mark on whoever called chroot(), passed on to its children. It is never taken
+ * away; the kernel drops it with the task. Who did it before lsm-guard started has none. */
+struct {
+	__uint(type, BPF_MAP_TYPE_TASK_STORAGE);
+	__uint(map_flags, BPF_F_NO_PREALLOC);
+	__type(key, int);
+	__type(value, int);
+} chrooted SEC(".maps");
+
+SEC("lsm/path_chroot")
+int BPF_PROG(on_chroot, const struct path *path)
+{
+	bpf_task_storage_get(&chrooted, bpf_get_current_task_btf(), 0, BPF_LOCAL_STORAGE_GET_F_CREATE);
+	return 0;
+}
+
+SEC("lsm/task_alloc")
+int BPF_PROG(on_fork, struct task_struct *task, unsigned long clone_flags)
+{
+	if (bpf_task_storage_get(&chrooted, bpf_get_current_task_btf(), 0, 0))
+		bpf_task_storage_get(&chrooted, task, 0, BPF_LOCAL_STORAGE_GET_F_CREATE);
+	return 0;
+}
+
+/* setns() asks for CAP_SYS_ADMIN in the user namespace to enter. As in the fixed kernel,
+ * who may chroot() anyway is not refused. */
+SEC("lsm/capable")
+int BPF_PROG(on_enter, const struct cred *cred, struct user_namespace *ns, int cap)
+{
+	if (cap != 21 || cred->user_ns == ns || cred->cap_effective.val & (1ULL << 18))
+		return 0;
+	if (!bpf_task_storage_get(&chrooted, bpf_get_current_task_btf(), 0, 0))
+		return 0;
+	return hit(T_CHROOT, in_container(), 0, 0);
+}
 
 char LICENSE[] SEC("license") = "GPL";

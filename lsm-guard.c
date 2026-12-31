@@ -23,7 +23,8 @@
 #define READY  "/run/lsm-guard.ready"
 #define NOTIFY "/usr/local/lib/lsm-guard/notify"
 
-static const char *const targets[T_MAX] = { "perf", "userns", "module", "netfilter", "tc", "pin" };
+static const char *const targets[T_MAX] = { "perf", "userns", "module", "netfilter", "tc", "pin",
+	"sockopt", "mptcp", "ipsec", "ipv6", "ethtool", "chroot" };
 static const char *const modes[] = { "off", "watch", "block" };
 static volatile sig_atomic_t stop;
 static unsigned long long pinmax = 100000;
@@ -82,6 +83,8 @@ static int on_event(void *ctx, void *data, size_t len)
 		printf(" module=%s", clean(e.arg, sizeof(e.arg)));
 	if (e.target == T_TC)
 		printf(" msg=%u", e.msg);
+	if (e.target == T_SOCKOPT)
+		printf(" level=%u option=%u", e.msg >> 16, e.msg & 0xffff);
 	if (e.target == T_PIN)
 		printf(" pinned+asked=%u", e.msg);
 	putchar('\n');
@@ -105,6 +108,18 @@ static unsigned long long ksym(const char *want)
 	if (f)
 		fclose(f);
 	return found;
+}
+
+/* the same, but without it the target is off */
+static unsigned long long need(const char *what, int *mode)
+{
+	unsigned long long addr = ksym(what);
+
+	if (!addr) {
+		fprintf(stderr, "%s not found, its target is off\n", what);
+		*mode = M_OFF;
+	}
+	return addr;
 }
 
 static int parse(int argc, char **argv, int *mode)
@@ -148,7 +163,7 @@ int main(int argc, char **argv)
 	int err, i;
 
 	if (parse(argc, argv, mode)) {
-		fprintf(stderr, "usage: lsm-guard perf=MODE userns=MODE module=MODE netfilter=MODE tc=MODE pin=MODE pinmax=1-500000  (off|watch|block)\n");
+		fprintf(stderr, "usage: lsm-guard TARGET=off|watch|block... [pinmax=1-500000]\n");
 		return 2;
 	}
 	setvbuf(stdout, NULL, _IOLBF, 0);
@@ -162,25 +177,35 @@ int main(int argc, char **argv)
 		fprintf(stderr, "open failed: %s\n", strerror(errno));
 		return 1;
 	}
-	for (i = 0; i < T_MAX; i++)
-		skel->rodata->mode[i] = mode[i];
-	bpf_program__set_autoload(skel->progs.on_perf, mode[T_PERF] != M_OFF);
-	bpf_program__set_autoload(skel->progs.on_userns, mode[T_USERNS] != M_OFF);
-	bpf_program__set_autoload(skel->progs.on_module, mode[T_MODULE] != M_OFF);
-	bpf_program__set_autoload(skel->progs.on_netfilter, mode[T_NETFILTER] != M_OFF);
-	bpf_program__set_autoload(skel->progs.on_tc, mode[T_TC] != M_OFF);
 	if (mode[T_PIN] != M_OFF) {
 		skel->rodata->pin_max = pinmax;
-		skel->rodata->node_stat = ksym("vm_node_stat");
-		if (!skel->rodata->node_stat) {
-			fprintf(stderr, "pin: vm_node_stat not found, this target is off\n");
-			mode[T_PIN] = M_OFF;
-		}
+		skel->rodata->node_stat = need("vm_node_stat", &mode[T_PIN]);
 	}
-	bpf_program__set_autoload(skel->progs.on_pin, mode[T_PIN] != M_OFF);
-	bpf_program__set_autoload(skel->progs.on_pin_fast, mode[T_PIN] != M_OFF);
-	bpf_program__set_autoload(skel->progs.on_pin_remote, mode[T_PIN] != M_OFF);
-	bpf_program__set_autoload(skel->progs.on_pin_unlocked, mode[T_PIN] != M_OFF);
+	if (mode[T_ETHTOOL] != M_OFF)
+		skel->rodata->ethtool_family = need("ethtool_genl_family", &mode[T_ETHTOOL]);
+#define USE(prog, target) bpf_program__set_autoload(skel->progs.prog, mode[target] != M_OFF)
+	USE(on_perf, T_PERF);
+	USE(on_userns, T_USERNS);
+	USE(on_module, T_MODULE);
+	USE(on_netfilter, T_NETFILTER);
+	USE(on_tc, T_TC);
+	USE(on_pin, T_PIN);
+	USE(on_pin_fast, T_PIN);
+	USE(on_pin_remote, T_PIN);
+	USE(on_pin_unlocked, T_PIN);
+	USE(on_sockopt, T_SOCKOPT);
+	USE(on_mptcp, T_MPTCP);
+	USE(on_ipsec, T_IPSEC);
+	USE(on_ipv6, T_IPV6);
+	USE(on_route6, T_IPV6);
+	USE(on_ethtool, T_ETHTOOL);
+	USE(on_ethtool32, T_ETHTOOL);
+	USE(on_ethtool_nl, T_ETHTOOL);
+	USE(on_chroot, T_CHROOT);
+	USE(on_fork, T_CHROOT);
+	USE(on_enter, T_CHROOT);
+	for (i = 0; i < T_MAX; i++)
+		skel->rodata->mode[i] = mode[i];
 	err = lsm_guard_bpf__load(skel);
 	if (!err)
 		err = lsm_guard_bpf__attach(skel);
