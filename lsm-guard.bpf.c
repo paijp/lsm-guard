@@ -182,35 +182,39 @@ int BPF_PROG(on_tc, struct sock *sk, struct sk_buff *skb)
  * limit of its own. One pin adds 1024 to the reference count of a small page, so 2
  * million of them overflow it.
  * These functions cannot be refused from here. The program that wants to pin more is
- * killed instead, which also gives its pins back; what the current system call still
- * pins is not prevented, so the limit must be far below 2 million. */
+ * killed instead, which also gives its pins back.
+ * Not an exact limit: calls that start at the same moment do not see each other. That
+ * is why one call is limited too: about 2000 of them would have to coincide. Nothing
+ * is remembered between calls, so nothing can be left behind. */
+#define PIN_CALL_MAX 1024	/* pages in one call; direct I/O asks for up to 256 */
 const volatile __u64 node_stat;	/* address of vm_node_stat, set by the loader */
 const volatile __u64 pin_max;
-__u64 pin_peak;
+__u64 pin_peak, pin_call_peak;	/* for choosing the limits; racy */
 
-static __always_inline int pinning(__s64 want)
+static __always_inline int pinning(__u64 want)
 {
 	__s64 got = 0, back = 0, now;
-	int c;
 
 	bpf_probe_read_kernel(&got, sizeof(got), (void *)(node_stat + 8 *
 		bpf_core_enum_value(enum node_stat_item, NR_FOLL_PIN_ACQUIRED)));
 	bpf_probe_read_kernel(&back, sizeof(back), (void *)(node_stat + 8 *
 		bpf_core_enum_value(enum node_stat_item, NR_FOLL_PIN_RELEASED)));
-	/* count what this call asks for: some callers pin it all in one call */
-	now = got - back + (want > 0 ? want : 0);
+	if (want > 0xffffffff)
+		want = 0xffffffff;
+	now = got - back + want;
+	if (want > pin_call_peak)
+		pin_call_peak = want;
 	if (now > (__s64)pin_peak)
 		pin_peak = now;
-	if (now <= (__s64)pin_max)
+	if (want <= PIN_CALL_MAX && now <= (__s64)pin_max)
 		return 0;
-	c = in_container();
-	if (hit(T_PIN, c, 0, now > 0xffffffffLL ? 0xffffffff : now))
+	if (hit(T_PIN, in_container(), 0, now > 0xffffffffLL ? 0xffffffff : now))
 		bpf_send_signal(9);
 	return 0;
 }
 
 SEC("fentry/pin_user_pages_fast")
-int BPF_PROG(on_pin_fast, unsigned long start, int nr) { return pinning(nr); }
+int BPF_PROG(on_pin_fast, unsigned long start, int nr) { return pinning((__u32)nr); }
 SEC("fentry/pin_user_pages")
 int BPF_PROG(on_pin, unsigned long start, unsigned long nr) { return pinning(nr); }
 SEC("fentry/pin_user_pages_remote")

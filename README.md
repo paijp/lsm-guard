@@ -39,8 +39,33 @@ targets. v0.1.0 does not have `netfilter=` and `tc=` there.
 | `module` | autoloading a kernel module | processes in a container |
 | `netfilter` | messages of `nft`, `iptables-nft` and `conntrack` to the kernel | everyone except root on the host |
 | `tc` | changing traffic control (`tc`) | everyone except root on the host |
+| `pin` (prototype, not released) | pinning too many pages of memory; the program is killed | everyone, root on the host included |
 
 "Container" means a process in a PID namespace of its own.
+
+### The target `pin` (prototype)
+
+The kernel does not limit how many pages are pinned, and enough pins (about 2
+million of one small page) overflow its reference count. `PIN=block` kills a program
+that asks for
+
+- more than 1024 pages (4 MB) in one call inside the kernel, or
+- more than `PINMAX` pages (default 100000) together with what is pinned already in
+  the whole machine.
+
+A large direct read is not one such call: the kernel splits it into calls of up to
+256 pages.
+
+- **It is not an exact limit.** Calls that start at the same moment do not see each
+  other. About 2000 of them would have to coincide to overflow the count. We keep it
+  this way because it remembers nothing between calls, so there is no state that
+  could go wrong.
+- **Whoever asks while too much is pinned is killed**, even if others pinned it. That
+  can be a database.
+- Not for servers that pin much on purpose: RDMA, devices passed to virtual machines,
+  XDP sockets or `io_uring` with large buffers.
+- Run it on `watch` first. When lsm-guard stops, it logs the most seen: `pin-peak`
+  (all pages) and `pin-call-peak` (one call).
 
 ## CVEs it is meant for
 

@@ -83,7 +83,7 @@ static int on_event(void *ctx, void *data, size_t len)
 	if (e.target == T_TC)
 		printf(" msg=%u", e.msg);
 	if (e.target == T_PIN)
-		printf(" pinned=%u", e.msg);
+		printf(" pinned+asked=%u", e.msg);
 	putchar('\n');
 	if (e.refused)
 		notify();
@@ -213,7 +213,9 @@ int main(int argc, char **argv)
 			told = skel->bss->dropped;
 		}
 	}
-	printf("LSM-GUARD stopped pin-peak=%llu\n", (unsigned long long)skel->bss->pin_peak);
+	printf("LSM-GUARD stopped pin-peak=%llu pin-call-peak=%llu\n",
+	       (unsigned long long)skel->bss->pin_peak,
+	       (unsigned long long)skel->bss->pin_call_peak);
 out:
 	unlink(READY);
 	ring_buffer__free(rb);
