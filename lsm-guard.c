@@ -153,28 +153,35 @@ static unsigned long long need(const char *what, const char *target, int *mode)
 	return addr;
 }
 
-/* remove all pinned programs but those in the directory keep; they stop when unpinned */
-static void release(const char *keep)
+/* remove the pinned programs of one start; they stop when unpinned */
+static void release_one(const char *name)
 {
 	char dir[300], path[600];
-	struct dirent *d, *f;
-	DIR *top = opendir(PINS), *sub;
+	struct dirent *f;
+	DIR *sub;
 
-	while (top && (d = readdir(top))) {
-		if (d->d_name[0] == '.' || (keep && !strcmp(d->d_name, keep)))
+	snprintf(dir, sizeof(dir), PINS "/%s", name);
+	sub = opendir(dir);
+	while (sub && (f = readdir(sub))) {
+		if (f->d_name[0] == '.')
 			continue;
-		snprintf(dir, sizeof(dir), PINS "/%s", d->d_name);
-		sub = opendir(dir);
-		while (sub && (f = readdir(sub))) {
-			if (f->d_name[0] == '.')
-				continue;
-			snprintf(path, sizeof(path), "%s/%s", dir, f->d_name);
-			unlink(path);
-		}
-		if (sub)
-			closedir(sub);
-		rmdir(dir);
+		snprintf(path, sizeof(path), "%s/%s", dir, f->d_name);
+		unlink(path);
 	}
+	if (sub)
+		closedir(sub);
+	rmdir(dir);
+}
+
+/* the same for all starts but the one called keep */
+static void release(const char *keep)
+{
+	struct dirent *d;
+	DIR *top = opendir(PINS);
+
+	while (top && (d = readdir(top)))
+		if (d->d_name[0] != '.' && !(keep && !strcmp(d->d_name, keep)))
+			release_one(d->d_name);
 	if (top)
 		closedir(top);
 	if (!keep)
@@ -199,8 +206,10 @@ static int pin_all(struct lsm_guard_bpf *skel)
 			continue;
 		snprintf(path, sizeof(path), PINS "/%s/%s", me, s->progs[i].name);
 		err = bpf_link__pin(*s->progs[i].link, path);
-		if (err)
+		if (err) {
+			release_one(me);
 			return err;
+		}
 	}
 	release(me);
 	return 0;
@@ -312,7 +321,7 @@ static int has_hook(const struct bpf_program *p)
 	return btf__find_by_name_kind(kernel, name, BTF_KIND_FUNC) > 0;
 }
 
-static unsigned long long node_stat, ethtool_family;
+static unsigned long long ethtool_family;
 
 /* open and load the programs for these modes; NULL if the kernel does not take them */
 static struct lsm_guard_bpf *load(const int *mode, int tell)
@@ -324,7 +333,6 @@ static struct lsm_guard_bpf *load(const int *mode, int tell)
 	if (!skel)
 		return NULL;
 	skel->rodata->pin_max = pinmax;
-	skel->rodata->node_stat = node_stat;
 	skel->rodata->ethtool_family = ethtool_family;
 	skel->rodata->tun_max = tunmax;
 	for (i = 0; i < T_MAX; i++)
@@ -349,28 +357,31 @@ static struct lsm_guard_bpf *load(const int *mode, int tell)
 	return skel;
 }
 
-/* The kernel takes all programs or none. If it takes none, find the targets that it
- * does not like, and go on without those. */
+/* The kernel takes all programs or none. If it takes none, add one target after the
+ * other, and go on without those that it does not like. */
 static struct lsm_guard_bpf *load_what_works(int *mode)
 {
-	struct lsm_guard_bpf *skel = load(mode, 1);
-	int one[T_MAX], t;
+	struct lsm_guard_bpf *skel = load(mode, 1), *more;
+	int want[T_MAX], t;
 
 	if (skel)
 		return skel;
+	memcpy(want, mode, sizeof(want));
+	memset(mode, 0, sizeof(want));
 	for (t = 0; t < T_MAX; t++) {
-		if (!mode[t])
+		if (!want[t])
 			continue;
-		memset(one, 0, sizeof(one));
-		one[t] = mode[t];
-		skel = load(one, 0);
-		if (!skel) {
+		mode[t] = want[t];
+		more = load(mode, 0);
+		if (more) {
+			lsm_guard_bpf__destroy(skel);
+			skel = more;
+		} else {
 			problem("%s=off: the kernel does not take its programs (%s)", targets[t], strerror(errno));
 			mode[t] = M_OFF;
 		}
-		lsm_guard_bpf__destroy(skel);
 	}
-	return load(mode, 0);
+	return skel;
 }
 
 static int attach(struct lsm_guard_bpf *skel)
@@ -388,6 +399,12 @@ static int attach(struct lsm_guard_bpf *skel)
 			n++;
 		else
 			problem("%s left out: cannot attach (%s)", s->progs[i].name, strerror(errno));
+	}
+	/* the second cannot do without the first: it would refuse every size */
+	if (skel->links.on_tun_size && !skel->links.on_write_size) {
+		bpf_link__destroy(skel->links.on_tun_size);
+		skel->links.on_tun_size = NULL;
+		problem("TUNMAX left out: the size of a write cannot be seen");
 	}
 	return n;
 }
@@ -412,12 +429,24 @@ static int bpf_lsm_on(void)
 	return strstr(list, ",bpf,") != NULL;
 }
 
+static void started(const int *mode)
+{
+	int i;
+
+	printf("LSM-GUARD started");
+	for (i = 0; i < T_MAX; i++)
+		printf(" %s=%s", targets[i], modes[mode[i]]);
+	putchar('\n');
+	close(open(READY, O_WRONLY | O_CREAT | O_TRUNC, 0644));
+}
+
 int main(int argc, char **argv)
 {
 	struct lsm_guard_bpf *skel;
 	struct ring_buffer *rb = NULL;
 	int mode[T_MAX] = { M_OFF };
 	unsigned long long told = 0;
+	time_t tell = 0;
 	int err, i;
 
 	if (argc == 2 && !strcmp(argv[1], "release")) {
@@ -437,12 +466,20 @@ int main(int argc, char **argv)
 	unlink(PROBLEMS);
 
 	parse(argc, argv, mode);
+	for (i = 0; i < T_MAX && !mode[i]; i++)
+		;
+	if (i == T_MAX) {	/* everything off: allow everything, also what was pinned before */
+		release(NULL);
+		started(mode);
+		while (!stop)
+			sleep(1000);	/* a signal ends it */
+		unlink(READY);
+		return 0;
+	}
 	if (!bpf_lsm_on()) {
 		problem("nothing can be refused: no bpf in /sys/kernel/security/lsm (kernel parameter lsm=)");
 		return 1;
 	}
-	if (mode[T_PIN])
-		node_stat = need("vm_node_stat", "pin", &mode[T_PIN]);
 	if (mode[T_GRO])
 		ethtool_family = need("ethtool_genl_family", "gro", &mode[T_GRO]);
 	skel = load_what_works(mode);
@@ -465,15 +502,14 @@ int main(int argc, char **argv)
 		fprintf(stderr, "ring buffer failed: %s\n", strerror(errno));
 		goto out;
 	}
-	printf("LSM-GUARD started");
-	for (i = 0; i < T_MAX; i++)
-		printf(" %s=%s", targets[i], modes[mode[i]]);
-	putchar('\n');
-	close(open(READY, O_WRONLY | O_CREAT | O_TRUNC, 0644));
-	if (problem_count)
-		notify("problem");
+	started(mode);
 
 	while (!stop) {
+		/* notify mails each list of problems once; again, in case mail does not work yet */
+		if (problem_count && time(NULL) >= tell) {
+			notify("problem");
+			tell = time(NULL) + 600;
+		}
 		err = ring_buffer__poll(rb, 1000);
 		if (err < 0 && err != -EINTR) {
 			fprintf(stderr, "poll failed: %d\n", err);
@@ -486,9 +522,7 @@ int main(int argc, char **argv)
 			told = skel->bss->dropped;
 		}
 	}
-	printf("LSM-GUARD stopped pin-peak=%llu pin-call-peak=%llu\n",
-	       (unsigned long long)skel->bss->pin_peak,
-	       (unsigned long long)skel->bss->pin_call_peak);
+	printf("LSM-GUARD stopped pin-call-peak=%llu\n", (unsigned long long)skel->bss->pin_call_peak);
 out:
 	unlink(READY);
 	ring_buffer__free(rb);

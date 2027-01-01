@@ -36,7 +36,9 @@ causes it too). Further refusals in the next 10 minutes are logged but not
 mailed: look at the log as well."
 	;;
 problem)
-	once "$STAMP.problem" 3600 || exit 0
+	# called every 10 minutes while there are problems: mail each list of them once
+	once "$STAMP.problem" 0 || exit 0
+	cmp -s /run/lsm-guard.problems "$STAMP.problems" && exit 0
 	sleep 1
 	subj="lsm-guard has a problem on $HOST"
 	body="It runs, but not as it was set:
@@ -58,7 +60,8 @@ test)
 *) exit 2 ;;
 esac
 
-if ! /usr/sbin/sendmail -i -f "noreply@$HOST" "$MAILTO" <<MAIL; then
+# not with the lock: a sendmail that stays must not keep it
+if ! timeout 60 /usr/sbin/sendmail -i -f "noreply@$HOST" "$MAILTO" 9>&- <<MAIL; then
 From: lsm-guard <noreply@$HOST>
 To: $MAILTO
 Subject: $subj
@@ -73,3 +76,4 @@ MAIL
 	exit 1
 fi
 [ -z "$stamp" ] || date +%s > "$stamp"
+[ "$1" != problem ] || cp /run/lsm-guard.problems "$STAMP.problems"

@@ -101,9 +101,14 @@ done
 check "sysctl-other, user in a namespace" allowed own $MORE sysctl-other
 check "reuseport-tcp, host user" allowed user $MORE reuseport-tcp
 check "multicast, host root" allowed unshare -n $MORE multicast
-check "multicast, user in a namespace" "$(want sockopt host)" own $MORE multicast
+if [ "$(want packet host)" = refused ]; then
+	echo "skip multicast, user in a namespace: the raw socket for it is refused already"
+else
+	check "multicast, user in a namespace" "$(want sockopt host)" own $MORE multicast
+fi
 check "route6-ioctl, host root" allowed unshare -n $MORE route6-ioctl
 check "route6-ioctl, user in namespaces" "$(want ipv6 container)" pown $MORE route6-ioctl
+check "multicast, container root" "$(want sockopt container)" ct unshare -n $MORE multicast
 check "anycast, host root" allowed unshare -n $MORE anycast
 check "anycast, user in namespaces" "$(want sockopt container)" pown $MORE anycast
 check "mptcp, host root" allowed unshare -n $MORE mptcp
@@ -114,7 +119,7 @@ check "ipsec, host root" allowed $MORE ipsec
 check "ipsec, user in a namespace" "$(want ipsec host)" own $MORE ipsec
 check "ipsec, container root" "$(want ipsec container)" ct $MORE ipsec
 if $MORE ipv6; then
-	check "multicast6, user in a namespace" "$([ "$(want ipv6 host)" = refused ] && echo refused || want sockopt host)" own $MORE multicast6
+	[ "$(want ipv6 host)" = refused ] || check "multicast6, user in a namespace" "$(want sockopt host)" own $MORE multicast6
 	check "ipv6, host user" allowed user $MORE ipv6
 	check "ipv6, rootless container" allowed own unshare --pid --fork $MORE ipv6
 	check "raw6, rootless container" "$(want ipv6 container)" own unshare --pid --fork $MORE raw6

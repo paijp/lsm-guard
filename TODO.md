@@ -27,6 +27,10 @@ hours, and nobody but the author has reviewed them.
 
 ## To be checked
 
+- Not covered by `IPSEC`: key sockets (`AF_KEY`), on kernels that have them (`CONFIG_NET_KEY`).
+  IPv6 addresses, as opposed to routes, are not covered by `IPV6`.
+- No tests yet: more than 1024 pages in one call (`PIN`), 32-bit programs, and that the
+  programs go on refusing when the service is stopped.
 - A review by someone else. The part in the kernel has more than doubled.
 - Debian 13, mail on a refusal, and some days of use on `watch`.
 - `GRO` and `TUN` do not apply to a rootful container that was given `CAP_NET_ADMIN`.

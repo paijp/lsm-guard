@@ -26,6 +26,8 @@ exploit has been run against lsm-guard.
   - The programs stay in the kernel when the service stops or restarts. To allow
     everything again: `make off`.
   - Root on the host counts as a user once it is in a user namespace of its own.
+  - `NETFILTER` and `TC` refuse the owner of a user namespace from outside of it too.
+    **v0.2.0 let that pass.**
   - The limit of log lines is per target.
 - **v0.2.0** (2026-12-30)
   - New targets `NETFILTER` (nftables) and `TC` (traffic control), for
@@ -56,6 +58,9 @@ targets. v0.1.0 does not have `netfilter=` and `tc=` there.
 | `blockcontainer` | only who is in a container; others are reported |
 | `blockhost` | only who is not in a container; others are reported |
 | `block` | as in v0.2.0: `blockcontainer` for `USERNS` and `MODULE`, `blockall` for all others |
+
+**`blockhost` is easy to avoid** where users may make user namespaces: with a PID namespace of
+their own they count as a container. Use `blockall` there.
 
 `block` stays, so that an update does not change what a setting means. For a new one we
 recommend the longer names.
@@ -99,14 +104,14 @@ million for a small page) overflow its reference count. `PIN=block` kills a prog
 What others do does not matter: a database that reads and writes its own pages is not
 killed because somebody else pins too much.
 
-- **It is not an exact limit.** Calls that start at the same moment do not see each
-  other. About 2000 of them would have to coincide to overflow the count. We keep it
-  this way because it remembers nothing between calls, so there is no state that
-  could go wrong.
+- **It makes an overflow harder, it does not rule it out.** A killed program goes on with the
+  system call it is in until that returns or looks for signals, and can pin more until then.
+  Calls that run at the same moment do not see each other. Use it together with
+  [kcore-refcount-guard](https://github.com/paijp/kcore-refcount-guard), which watches the
+  counts themselves, once a second.
 - Not for servers with programs that pin large areas at once: RDMA, devices passed to
   virtual machines, XDP sockets or `io_uring` with large buffers.
-- When lsm-guard stops, it logs the most seen: `pin-peak` (all pages together) and
-  `pin-call-peak` (one call).
+- When lsm-guard stops, it logs the most pages asked for in one call, `pin-call-peak`.
 - `make test` tries it only with a `PINMAX` below 256: `make set PINMAX=100`, test, and back.
 
 ### The other prototype targets
@@ -446,8 +451,9 @@ checked.
   `--network bridge`.
 - Not affected in our tests: containers run by root (starting, published ports,
   reaching out), firewalld, and postfix and systemd in a container.
-- Callers without `CAP_NET_ADMIN` are neither refused nor logged: the kernel
-  refuses their changes itself.
+- On the host, callers without `CAP_NET_ADMIN` are neither refused nor logged: the kernel
+  refuses their changes itself. Who is in a user namespace of its own, or uses a socket from
+  one, is refused.
 
 ## Recommended settings
 
@@ -618,7 +624,8 @@ built on Rocky Linux 10.
   and by mail. Look there after an update of the kernel.
 - While the service is stopped, the programs go on refusing, but nothing is logged or
   mailed. With `MAILTO` set, a mail is sent when it cannot start. `make off` really
-  turns it off, within about a second.
+  turns it off, within about a second and until the next boot; `systemctl disable lsm-guard`
+  as well keeps it off.
 - After a reboot they are in place only once the service has started.
 - It starts before the network is up, and so before containers and logins. If it
   cannot start, they are started without it.

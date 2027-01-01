@@ -123,7 +123,7 @@ off:
 uninstall:
 	-systemctl disable --now lsm-guard.service
 	-$(LIB)/lsm-guard release
-	rm -rf $(LIB) $(UNIT)/lsm-guard.service $(UNIT)/lsm-guard-down.service $(CONF) /run/lsm-guard.ready /run/lsm-guard.lastmail /run/lsm-guard.lastmail.down
+	rm -rf $(LIB) $(UNIT)/lsm-guard.service $(UNIT)/lsm-guard-down.service $(CONF) /run/lsm-guard.ready /run/lsm-guard.problems $(wildcard /run/lsm-guard.lastmail*)
 	systemctl daemon-reload
 clean:
 	rm -f vmlinux.h lsm-guard.bpf.o lsm-guard.skel.h lsm-guard

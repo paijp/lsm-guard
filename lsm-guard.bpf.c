@@ -220,15 +220,12 @@ int BPF_PROG(on_tc, struct sock *sk, struct sk_buff *skb)
  * reference count of a small page, so 2 million of them overflow it.
  * These functions cannot be refused from here. The program that pins such a page is
  * killed instead, which also gives its pins back. Nobody else is: what counts is the page
- * that this call pinned, not what others do.
- * The pages are only looked at when more are pinned in the whole machine than one page
- * may be, which hardly ever happens. Nothing is remembered between calls.
- * Calls that run at the same moment do not see each other. That is why one call is
- * limited too: about 2000 of them would have to coincide. */
+ * that this call pinned, not what others do. Nothing is remembered between calls.
+ * Not an exact limit: a system call that is under way goes on until it returns or looks
+ * for signals, and may pin more until then. So may calls that run at the same moment. */
 #define PIN_CALL_MAX 1024	/* pages in one call; direct I/O asks for up to 256 */
-const volatile __u64 node_stat;	/* address of vm_node_stat, set by the loader */
 const volatile __u64 pin_max;	/* pins of one page */
-__u64 pin_peak, pin_call_peak;	/* for choosing the limits; racy */
+__u64 pin_call_peak;		/* for choosing the limit; racy */
 
 static __always_inline int pin_ask(__u64 want)
 {
@@ -241,22 +238,10 @@ static __always_inline int pin_ask(__u64 want)
 
 static __always_inline int pin_got(struct page **pages, long got)
 {
-	__s64 in = 0, out = 0;
 	struct page *p, *last = 0;
 	unsigned long head;
 	int i;
 
-	if (got <= 0)
-		return 0;
-	/* the kernel counts both sides */
-	bpf_probe_read_kernel(&in, sizeof(in), (void *)(node_stat + 8 *
-		bpf_core_enum_value(enum node_stat_item, NR_FOLL_PIN_ACQUIRED)));
-	bpf_probe_read_kernel(&out, sizeof(out), (void *)(node_stat + 8 *
-		bpf_core_enum_value(enum node_stat_item, NR_FOLL_PIN_RELEASED)));
-	if (in - out > (__s64)pin_peak)
-		pin_peak = in - out;
-	if (in - out <= (__s64)pin_max)
-		return 0;
 	for (i = 0; i < PIN_CALL_MAX && i < got; i++) {
 		if (bpf_probe_read_kernel(&p, sizeof(p), pages + i) || !p)
 			return 0;
@@ -514,7 +499,8 @@ static __always_inline int socket_ioctl(struct file *file, unsigned int cmd)
 		return 0;
 	if (cmd == 0x8946)
 		return mode[T_GRO] ? hit(T_GRO, in_container(), 0, 0) : 0;
-	return mode[T_IPV6] && BPF_CORE_READ(sk, __sk_common.skc_family) == 10 ?
+	/* not AF_INET: that one is for IPv4. Others may pass it on to an IPv6 socket (smc) */
+	return mode[T_IPV6] && BPF_CORE_READ(sk, __sk_common.skc_family) != 2 ?
 	       hit(T_IPV6, in_container(), 0, 0) : 0;
 }
 
@@ -585,7 +571,9 @@ int BPF_PROG(on_tun_header, struct file *file, int mask)
 	if (!writes_tun(file, mask))
 		return 0;
 	tun = file->private_data;
-	if (bpf_core_field_exists(tun->tun) && !(BPF_CORE_READ(tun, tun, flags) & 0x4000))
+	/* not attached yet: it may get the mode right after this */
+	if (bpf_core_field_exists(tun->tun) && BPF_CORE_READ(tun, tun) &&
+	    !(BPF_CORE_READ(tun, tun, flags) & 0x4000))
 		return 0;
 	return hit(T_TUN, in_container(), 0, 1);
 }
