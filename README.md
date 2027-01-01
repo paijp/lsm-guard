@@ -59,7 +59,7 @@ targets. v0.1.0 does not have `netfilter=` and `tc=` there.
 | `packet` (prototype) | packet sockets (`AF_PACKET`, `AF_XDP`), as `tcpdump` and DHCP clients use them | whoever is in a user namespace of its own |
 | `sysctl` (prototype) | writing `ipfrag_high_thresh`, `ip6frag_high_thresh`, `nf_conntrack_frag6_high_thresh`, `tcp_child_ehash_entries` and `tcp_migrate_req` in `/proc/sys/net` | everyone except root on the host |
 | `gro` (prototype) | `ethtool`, and sending through `tun` in NAPI mode | whoever is in a user namespace of its own |
-| `tun` (prototype) | changing the link type of a `tun` device (`TUNSETLINK`) or the size of its packet header (`TUNSETVNETHDRSZ`) | whoever is in a user namespace of its own |
+| `tun` (prototype) | changing the link type of a `tun` device (`TUNSETLINK`) or the size of its packet header (`TUNSETVNETHDRSZ`); with `TUNMAX`, writing packets larger than that | whoever is in a user namespace of its own |
 | `chroot` (prototype) | entering a user namespace from a chroot | everyone without `CAP_SYS_CHROOT` |
 
 "Container" means a process in a PID namespace of its own. Root on the host that enters
@@ -102,11 +102,12 @@ lsm-guard.** No exploit was run; that an operation is refused was tested.
 | `ipsec` | CVE-2026-146151, 146153 |
 | `gro`, `module` | CVE-2026-161656, 143201, 143136, 143137: only from inside a namespace. Against packets from outside, turn GRO off on the network card |
 | `module` | CVE-2026-143217 (ipvlan), 143534 (sctp), if the module is not loaded yet |
+| `module`, `ipsec`, `ipv6` | CVE-2026-143522 (many tunnels inside each other), if no tunnel module is loaded |
 | `packet` | CVE-2026-99835, 139219 (the way described in its text; there may be others) |
 | `sysctl` | CVE-2026-99709, 143292; also 143203, which needs `tcp_migrate_req` or a filter |
 | `mptcp` | CVE-2026-146163, 143148 |
 | `chroot` | CVE-2026-146170 |
-| `tun` | CVE-2026-143197, 143731, 157536, 157725 (link type), 52940 (header) |
+| `tun` | CVE-2026-143197, 143731, 157536, 157725 (link type), 52940 (header), 99805 (with `TUNMAX`) |
 | `gro` | CVE-2026-143711 (tun) |
 
 - **Rootless podman needs tun loaded before lsm-guard starts**, with `MODULE=block` or
@@ -127,6 +128,57 @@ lsm-guard.** No exploit was run; that an operation is refused was tested.
   of its own, so `ipv6` and `gro` do not apply to it.
 - `chroot` closes only this one way out. A chroot does not hold against programs of the
   same user outside of it: give what runs in a chroot a user of its own.
+
+## Settings of the system that go with it
+
+lsm-guard does not cover everything. These settings need no extra program and close more,
+or close what cannot be refused from a program like this. Each is a file of its own, so
+nothing that exists is changed, and removing the file undoes it (after a reboot). They
+were tried on Rocky Linux 10.3 (6.12.0-264.29.1.el10_3) without running any exploit; that
+they help follows from what the attacks need.
+
+### On every server
+
+| File | Contents | For |
+|---|---|---|
+| `/etc/sysctl.d/90-kernel-surface.conf` | `net.ipv4.tcp_rmem = 4096 131072 1048576` | CVE-2026-143240: makes it about 11 times harder, does not stop it. A single far away sender gets slower |
+| | `kernel.panic = 10` | with `kernel.panic_on_oops = 1`, the default there, the machine reboots after a crash instead of standing still |
+| | `net.mptcp.enabled = 0` | CVE-2026-146163, 143148. The default already; only for the first network namespace |
+| `/etc/systemd/system.conf.d/memlock.conf` and `user.conf.d/` | `[Manager]`<br>`DefaultLimitMEMLOCK=0` | CVE-2026-143210, and memory registered for `AF_XDP` |
+| `/etc/modprobe.d/kernel-surface.conf` | `install NAME /bin/false`, one line for each: `sctp`, `ipvlan`, `macvlan`, `macsec`, `br_netfilter`, `cls_flower`, `tls`, `vhost_net`, `vhost_vsock`; and `tun`, if rootless podman, VPNs and virtual machines are not used | CVE-2026-143534, 143217, 157835, 157836, 157698, 157714, 143152, and those that need tun. **Leave out what you use** |
+| `/etc/udev/rules.d/90-gro-off.rules` | `ACTION=="add", SUBSYSTEM=="net", KERNEL!="lo", RUN+="/usr/sbin/ethtool -K $name gro off"` | CVE-2026-161656, 143201, 143136, 143137 against packets from outside. No difference in speed at 100 Mbit/s |
+| kernel command line | `nr_cpus=1` | CVE-2026-146366, 143219, 157637: they need a second CPU. Only where one CPU is enough |
+
+Keep also: no `CAP_NET_RAW` or `CAP_NET_ADMIN` for containers, and no tunnels on the host
+without need (CVE-2026-143522 can then be reached from outside).
+
+### Where nothing needs user namespaces
+
+| File | Contents | For |
+|---|---|---|
+| `/etc/sysctl.d/90-kernel-surface.conf` | `user.max_user_namespaces = 0` | most of the CVEs above, and many to come |
+
+It stops rootless podman, `unshare`, and the sandbox of browsers. Services with
+`PrivateUsers=yes` may fail. Rootful podman goes on working. User namespaces that exist
+already stay until a reboot.
+
+### Where rootless podman has to work
+
+| File | Contents | For |
+|---|---|---|
+| `/etc/modules-load.d/tun.conf` | `tun` | loads tun before lsm-guard starts |
+| `/etc/containers/containers.conf.d/90-pasta-mtu.conf` | `[network]`<br>`pasta_options = ["--mtu", "29984"]` | goes with `TUNMAX=30000`. Without it large downloads fail. With it they work at the same speed; only a single UDP packet of more than 30 KB is lost |
+
+Then every target of lsm-guard on `block`:
+
+```
+make set PERF=block USERNS=block MODULE=block NETFILTER=block TC=block PIN=block \
+         SOCKOPT=block MPTCP=block IPSEC=block IPV6=block GRO=block CHROOT=block \
+         TUN=block TUNMAX=30000 ULP=block PACKET=block SYSCTL=block
+```
+
+Such a server stays weaker than one without user namespaces: a bug that is found tomorrow
+may need an entrance that none of the targets covers. Keep nothing secret on it.
 
 ## CVEs it is meant for
 
