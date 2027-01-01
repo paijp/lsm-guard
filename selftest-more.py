@@ -31,7 +31,7 @@ def mptcp_endpoint():
     # the path manager opens a listener for an address with a port
     p = subprocess.run("ip link set lo up; ip mptcp endpoint add 127.0.0.1 port 18299 signal",
                        shell=True, capture_output=True, text=True)
-    if "Protocol not available" in p.stderr:
+    if "-92" in p.stderr or "Protocol not available" in p.stderr:
         raise OSError(92, "refused")
     if p.returncode:
         print(p.stderr)
