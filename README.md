@@ -166,9 +166,9 @@ attack needs, and from tests that those operations are refused.
   `user.max_user_namespaces=0` does not help.
 - **What lsm-guard does**: `make set ULP=block`. In a test, attaching espintcp was
   refused to an unprivileged user and to root in a container.
-- **Side effects**: kernel TLS (kTLS) is refused too, except to root on the host. We
-  expect programs that try it, such as nginx with `ssl_conf_command Options KTLS`, to
-  go on without it. That was not tried.
+- **Side effects**: kernel TLS (kTLS) is refused too, except to root on the host.
+  Programs that ask for it are expected to go on without it. `openssl s_server -ktls`
+  run by an unprivileged user did; nginx was not tried.
 
 ### CVE-2026-161715 (nftables)
 
