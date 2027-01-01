@@ -78,10 +78,33 @@ descriptions and the source. Left to look at, in this order:
   - `IPV6`: CVE-2026-80840, 143348, 157467 (with `SOCKOPT`, for anycast addresses)
   - `NETFILTER`: CVE-2026-146101 (if `ip_tables` is not loaded), 143149 (with `IPV6`
     and `SYSCTL`)
-- **Last: where two defences cover the same CVE, is one of them superfluous?** For example
-  because it only makes things harder while the other closes it. For each pair: what does
-  each cut, which CVEs depend on it alone, what are its side effects, and what remains if
-  the other one fails or is not loaded. Remove what does not earn its place.
+
+## Where two defences cover the same CVE
+
+Looked at one by one on 2027-01-01, for the 280 CVEs.
+
+- Removed: `nf_hooks_lwtunnel` from `SYSCTL` (`IPV6` and `NETFILTER` cut that already), the
+  files for two settings that are the default, and the size hooks of `TUN` where `TUNMAX`
+  is not set (they ran at every read and write).
+- Kept, because each cuts something alone:
+  - `IPV6` with `ipv6.disable_ipv6=1`: routes of the type unreachable can still be added and
+    replaced with IPv6 off. Refusing routes but not sockets makes pasta fail.
+  - `GRO` and the udev rule: one is for inside a namespace, the other for packets from
+    outside.
+  - `PIN` and kcore-refcount-guard: the latter looks once a second, which may be too late for
+    pins; `PIN` does not see references that are not pins.
+  - `MODULE` and the files in modprobe.d: `MODULE` covers names nobody thought of, the files
+    hold when lsm-guard does not run, and for root.
+- Only one of two is needed:
+  - `DefaultLimitMEMLOCK=0`, or `SOCKOPT` and `PACKET` on `block`.
+  - `IPSEC`, or the lines for `esp4` and so on in modprobe.d. `IPSEC` is for hosts that use
+    IPsec themselves.
+  - with `user.max_user_namespaces=0`: `USERNS`, `NETFILTER`, `TC`, `IPSEC`, `IPV6`, `GRO`, `TUN`,
+    `PACKET`, `CHROOT`, `SYSCTL` cut nothing more from these CVEs. `PERF`, `MODULE`, `ULP`,
+    `SOCKOPT` and `PIN` still do.
+- Makes it harder only, and nothing else covers it: `tcp_rmem` (CVE-2026-143240).
+
+## Other
 
 CVE-2026-146346 (keys) does not depend on a namespace, but it needs a process without a
 session keyring. Services with `KeyringMode=inherit` start without one; do not use it. Many others have not been looked at.
