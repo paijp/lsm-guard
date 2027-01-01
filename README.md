@@ -57,7 +57,7 @@ targets. v0.1.0 does not have `netfilter=` and `tc=` there.
 | `ipsec` (prototype) | IPsec (xfrm) settings | everyone except root on the host |
 | `ipv6` (prototype) | IPv6 sockets (in a container only raw ones), and changing IPv6 routes | whoever is in a user namespace of its own |
 | `packet` (prototype) | packet sockets (`AF_PACKET`, `AF_XDP`), as `tcpdump` and DHCP clients use them, and raw IPv4 sockets | whoever is in a user namespace of its own |
-| `sysctl` (prototype) | writing `ipfrag_high_thresh`, `ip6frag_high_thresh`, `nf_conntrack_frag6_high_thresh`, `tcp_child_ehash_entries` and `tcp_migrate_req` in `/proc/sys/net` | everyone except root on the host |
+| `sysctl` (prototype) | writing `ipfrag_high_thresh`, `ip6frag_high_thresh`, `nf_conntrack_frag6_high_thresh`, `tcp_child_ehash_entries`, `tcp_migrate_req`, `nf_hooks_lwtunnel` and `disable_ipv6` in `/proc/sys/net` | everyone except root on the host |
 | `gro` (prototype) | `ethtool`, and sending through `tun` in NAPI mode | whoever is in a user namespace of its own |
 | `tun` (prototype) | changing the link type of a `tun` device (`TUNSETLINK`) or the size of its packet header (`TUNSETVNETHDRSZ`); with `TUNMAX`, writing packets larger than that | whoever is in a user namespace of its own |
 | `chroot` (prototype) | entering a user namespace from a chroot | everyone without `CAP_SYS_CHROOT` |
@@ -121,7 +121,8 @@ lsm-guard.** No exploit was run; that an operation is refused was tested.
 - `podman build` needs `--network=pasta`, `host` or `none` with `NETFILTER=block`. Do not
   use `--isolation=chroot`: lsm-guard does not see a container there.
 - With `SYSCTL=block`, a container started with `--sysctl` for one of the settings in the
-  table fails to start, also with rootful podman.
+  table fails to start, also with rootful podman. `--sysctl net.ipv6.conf.all.disable_ipv6=1`
+  is one of them: leave it out, `ipv6.disable_ipv6=1` does the same for all.
 - `packet`, like `ipv6` and `gro`, does not apply to a rootful container that was given
   `CAP_NET_RAW`.
 - A container that was given `CAP_NET_ADMIN` by rootful podman is not in a user namespace
@@ -148,6 +149,7 @@ they help follows from what the attacks need.
 | `/etc/systemd/system.conf.d/memlock.conf` and `user.conf.d/` | `[Manager]`<br>`DefaultLimitMEMLOCK=0` | CVE-2026-143210, and memory registered for `AF_XDP` |
 | `/etc/modprobe.d/kernel-surface.conf` | `install NAME /bin/false`, one line for each: `sctp`, `ipvlan`, `macvlan`, `macsec`, `br_netfilter`, `cls_flower`, `tls`, `vhost_net`, `vhost_vsock`; and `tun`, if rootless podman, VPNs and virtual machines are not used | CVE-2026-143534, 143217, 157835, 157836, 157698, 157714, 143152, and those that need tun. **Leave out what you use** |
 | `/etc/udev/rules.d/90-gro-off.rules` | `ACTION=="add", SUBSYSTEM=="net", KERNEL!="lo", RUN+="/usr/sbin/ethtool -K $name gro off"` | CVE-2026-161656, 143201, 143136, 143137 against packets from outside. No difference in speed at 100 Mbit/s |
+| kernel command line | `ipv6.disable_ipv6=1` | if IPv6 is not used: no network namespace starts with IPv6 addresses, and with `SYSCTL=block` nobody but root on the host can turn it on. CVE-2026-143202, 157840 and others need IPv6 traffic. **Not `ipv6.disable=1`**, which takes the sockets away too: nginx with `listen [::]` started with the former and fails with the latter |
 | kernel command line | `nr_cpus=1` | CVE-2026-146366, 143219, 157637: they need a second CPU. Only where one CPU is enough |
 
 Keep also: no `CAP_NET_RAW` or `CAP_NET_ADMIN` for containers, and no tunnels on the host
