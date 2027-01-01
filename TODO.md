@@ -63,7 +63,14 @@ descriptions and the source. Left to look at, in this order:
     `NETFILTER` and `TC`, if the rules of the host do not rewrite the fragment field.
   - CVE-2026-100026: needs a `reject` rule in an inet chain at the hook `ingress`. Cut by
     `NETFILTER`, if the rules of the host have none.
-- CVE-2026-143382, 146167, 143240: made harder, not closed.
+  - CVE-2026-143382: needs an IPv6 route of the type seg6local, and `ah4` for the write out
+    of bounds. Cut by `IPV6`, by `ipv6.disable_ipv6=1` and by leaving out `ah4`.
+- Made harder, not closed:
+  - CVE-2026-146167: while a network namespace ends, a connection request must be freed
+    and its memory used again within a few instructions. With one CPU only an interrupt can
+    do that. Nothing closes it; on several CPUs nothing makes it harder either.
+  - CVE-2026-143240: `tcp_rmem` shortens the work for each packet, but does not limit how
+    often it is done.
 - To judge again, after targets were changed to look at the namespace of what is used:
   CVE-2026-52940, 80840, 98954, 99805, 143136, 143138, 143149, 143201, 143348, 143579,
   143711, 143731, 146101, 157467.
