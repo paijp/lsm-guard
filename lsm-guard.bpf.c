@@ -345,7 +345,7 @@ int BPF_PROG(on_ipv6, int family, int type, int protocol, int kern)
 
 /* Settings that root in a network namespace of its own may change, and that some bugs
  * need: the memory for fragments, a TCP table of its own, moving requests between
- * listeners. Opening the file for writing is refused, not the value. */
+ * listeners, turning IPv6 on again. Opening the file for writing is refused, not the value. */
 static __always_inline int bad_sysctl(const char *n)
 {
 	return !bpf_strncmp(n, 32, "ipfrag_high_thresh") ||
@@ -353,7 +353,8 @@ static __always_inline int bad_sysctl(const char *n)
 	       !bpf_strncmp(n, 32, "nf_conntrack_frag6_high_thresh") ||
 	       !bpf_strncmp(n, 32, "tcp_child_ehash_entries") ||
 	       !bpf_strncmp(n, 32, "tcp_migrate_req") ||
-	       !bpf_strncmp(n, 32, "nf_hooks_lwtunnel");
+	       !bpf_strncmp(n, 32, "nf_hooks_lwtunnel") ||
+	       !bpf_strncmp(n, 32, "disable_ipv6");
 }
 
 SEC("lsm/file_open")

@@ -73,7 +73,7 @@ check "raw4, host root" allowed $MORE raw4
 check "raw4, user in a namespace" "$(want packet)" own $MORE raw4
 check "xdp, host root" allowed $MORE xdp
 check "xdp, user in a namespace" "$(want packet)" own $MORE xdp
-for t in sysctl-frag sysctl-ehash; do
+for t in sysctl-frag sysctl-ehash sysctl-ipv6; do
 	check "$t, host root" allowed $MORE $t
 	check "$t, user in a namespace" "$(want sysctl)" own $MORE $t
 done
