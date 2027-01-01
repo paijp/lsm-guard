@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0
 // lsm-guard: narrow the kernel surface that containers and unprivileged
-// users can reach. Each target is off, watch (report) or block (EPERM):
+// users can reach. Each target is off, watch (report), or refused for all it is about,
+// only for containers, or only for users on the host (EPERM, with a few exceptions):
 //
 //   perf    perf_event_open() by anyone but root on the host
-//   userns  a new user namespace, from inside a container
-//   module  autoloading a kernel module, on behalf of a container
+//   userns  a new user namespace, by anyone but root on the host
+//   module  autoloading a kernel module, by anyone but root on the host
 //   netfilter  messages of nft, iptables-nft and conntrack to the kernel,
 //              by anyone but root on the host
 //   tc      changing traffic control (tc), by anyone but root on the host
@@ -18,11 +19,11 @@
 //   gro     what turns on receive offload (GRO), inside a user namespace of one's own
 //   tun     two rare settings of tun, inside a user namespace of one's own
 //   chroot  entering a user namespace while in a chroot
-//   pin     pinning pages of memory (direct I/O and the like) while too many are
-//           pinned already; block kills the program
+//   pin     pinning one page of memory too often (direct I/O and the like), by anyone;
+//           kills the program
 //
-// "Container" means a process in a PID namespace of its own. Root in the
-// initial PID namespace is never refused and never reported.
+// "Container" means a process in a PID namespace of its own. "Root on the host" is uid 0
+// outside of containers and of user namespaces. It is never refused, except by pin.
 
 #include "vmlinux.h"
 #include <bpf/bpf_helpers.h>
@@ -71,7 +72,8 @@ static __always_inline int may_report(int target)
 /* report, and decide: 0 = allow, -EPERM = refuse */
 static __always_inline int hit(int target, int container, const char *arg, __u32 msg)
 {
-	int refuse = mode[target] == M_BLOCK;
+	int m = mode[target];
+	int refuse = m == M_ALL || (m == M_CONTAINER && container) || (m == M_HOST && !container);
 	struct task_struct *t;
 	struct lg_event *e;
 
@@ -124,7 +126,9 @@ int on_perf(void *ctx)
 SEC("lsm/userns_create")
 int on_userns(void *ctx)
 {
-	return in_container() ? hit(T_USERNS, 1, 0, 0) : 0;
+	int c = in_container();
+
+	return host_root(c) ? 0 : hit(T_USERNS, c, 0, 0);
 }
 
 SEC("lsm/kernel_module_request")
@@ -212,52 +216,99 @@ int BPF_PROG(on_tc, struct sock *sk, struct sk_buff *skb)
 	return hit(T_TC, c, 0, 0);	/* could not see all of it */
 }
 
-/* Pages pinned now, in the whole machine: the kernel counts both sides. It has no
- * limit of its own. One pin adds 1024 to the reference count of a small page, so 2
- * million of them overflow it.
- * These functions cannot be refused from here. The program that wants to pin more is
- * killed instead, which also gives its pins back.
- * Not an exact limit: calls that start at the same moment do not see each other. That
- * is why one call is limited too: about 2000 of them would have to coincide. Nothing
- * is remembered between calls, so nothing can be left behind. */
+/* The kernel has no limit for how often a page is pinned. One pin adds 1024 to the
+ * reference count of a small page, so 2 million of them overflow it.
+ * These functions cannot be refused from here. The program that pins such a page is
+ * killed instead, which also gives its pins back. Nobody else is: what counts is the page
+ * that this call pinned, not what others do.
+ * The pages are only looked at when more are pinned in the whole machine than one page
+ * may be, which hardly ever happens. Nothing is remembered between calls.
+ * Calls that run at the same moment do not see each other. That is why one call is
+ * limited too: about 2000 of them would have to coincide. */
 #define PIN_CALL_MAX 1024	/* pages in one call; direct I/O asks for up to 256 */
 const volatile __u64 node_stat;	/* address of vm_node_stat, set by the loader */
-const volatile __u64 pin_max;
+const volatile __u64 pin_max;	/* pins of one page */
 __u64 pin_peak, pin_call_peak;	/* for choosing the limits; racy */
 
-static __always_inline int pinning(__u64 want)
+static __always_inline int pin_ask(__u64 want)
 {
-	__s64 got = 0, back = 0, now;
-
-	bpf_probe_read_kernel(&got, sizeof(got), (void *)(node_stat + 8 *
-		bpf_core_enum_value(enum node_stat_item, NR_FOLL_PIN_ACQUIRED)));
-	bpf_probe_read_kernel(&back, sizeof(back), (void *)(node_stat + 8 *
-		bpf_core_enum_value(enum node_stat_item, NR_FOLL_PIN_RELEASED)));
-	if (want > 0xffffffff)
-		want = 0xffffffff;
-	now = got - back + want;
 	if (want > pin_call_peak)
 		pin_call_peak = want;
-	if (now > (__s64)pin_peak)
-		pin_peak = now;
-	if (want <= PIN_CALL_MAX && now <= (__s64)pin_max)
-		return 0;
-	if (hit(T_PIN, in_container(), 0, now > 0xffffffffLL ? 0xffffffff : now))
+	if (want > PIN_CALL_MAX && hit(T_PIN, in_container(), 0, want > 0xffffffff ? 0xffffffff : want))
 		bpf_send_signal(9);
 	return 0;
 }
 
+static __always_inline int pin_got(struct page **pages, long got)
+{
+	__s64 in = 0, out = 0;
+	struct page *p, *last = 0;
+	unsigned long head;
+	int i;
+
+	if (got <= 0)
+		return 0;
+	/* the kernel counts both sides */
+	bpf_probe_read_kernel(&in, sizeof(in), (void *)(node_stat + 8 *
+		bpf_core_enum_value(enum node_stat_item, NR_FOLL_PIN_ACQUIRED)));
+	bpf_probe_read_kernel(&out, sizeof(out), (void *)(node_stat + 8 *
+		bpf_core_enum_value(enum node_stat_item, NR_FOLL_PIN_RELEASED)));
+	if (in - out > (__s64)pin_peak)
+		pin_peak = in - out;
+	if (in - out <= (__s64)pin_max)
+		return 0;
+	for (i = 0; i < PIN_CALL_MAX && i < got; i++) {
+		if (bpf_probe_read_kernel(&p, sizeof(p), pages + i) || !p)
+			return 0;
+		if (p == last)
+			continue;
+		last = p;
+		head = BPF_CORE_READ(p, compound_head);
+		if (head & 1)		/* part of a larger one, which has the count */
+			p = (struct page *)(head - 1);
+		if ((__u32)BPF_CORE_READ(p, _refcount.counter) <= pin_max * 1024)
+			continue;
+		if (hit(T_PIN, in_container(), 0, 0))
+			bpf_send_signal(9);
+		return 0;
+	}
+	return 0;
+}
+
 SEC("fentry/pin_user_pages_fast")
-int BPF_PROG(on_pin_fast, unsigned long start, int nr) { return pinning((__u32)nr); }
+int BPF_PROG(on_pin_fast, unsigned long start, int nr) { return pin_ask((__u32)nr); }
 SEC("fentry/pin_user_pages")
-int BPF_PROG(on_pin, unsigned long start, unsigned long nr) { return pinning(nr); }
+int BPF_PROG(on_pin, unsigned long start, unsigned long nr) { return pin_ask(nr); }
 SEC("fentry/pin_user_pages_remote")
 int BPF_PROG(on_pin_remote, struct mm_struct *mm, unsigned long start, unsigned long nr)
 {
-	return pinning(nr);
+	return pin_ask(nr);
 }
 SEC("fentry/pin_user_pages_unlocked")
-int BPF_PROG(on_pin_unlocked, unsigned long start, unsigned long nr) { return pinning(nr); }
+int BPF_PROG(on_pin_unlocked, unsigned long start, unsigned long nr) { return pin_ask(nr); }
+
+SEC("fexit/pin_user_pages_fast")
+int BPF_PROG(got_pin_fast, unsigned long start, int nr, unsigned int flags, struct page **pages, int got)
+{
+	return pin_got(pages, got);
+}
+SEC("fexit/pin_user_pages")
+int BPF_PROG(got_pin, unsigned long start, unsigned long nr, unsigned int flags, struct page **pages, long got)
+{
+	return pin_got(pages, got);
+}
+SEC("fexit/pin_user_pages_remote")
+int BPF_PROG(got_pin_remote, struct mm_struct *mm, unsigned long start, unsigned long nr,
+	     unsigned int flags, struct page **pages, int *locked, long got)
+{
+	return pin_got(pages, got);
+}
+SEC("fexit/pin_user_pages_unlocked")
+int BPF_PROG(got_pin_unlocked, unsigned long start, unsigned long nr, struct page **pages,
+	     unsigned int flags, long got)
+{
+	return pin_got(pages, got);
+}
 
 static __always_inline int bad_option(int level, int opt, int protocol)
 {
@@ -521,7 +572,9 @@ int BPF_PROG(on_tun, struct file *file, int mask)
 	if (!writes_tun(file, mask))
 		return 0;
 	tun = file->private_data;
-	if (bpf_core_field_exists(tun->napi_enabled) && !BPF_CORE_READ(tun, napi_enabled))
+	/* not attached to a device yet: it may get the mode right after this */
+	if (bpf_core_field_exists(tun->napi_enabled) && !BPF_CORE_READ(tun, napi_enabled) &&
+	    BPF_CORE_READ(tun, tun))
 		return 0;
 	return hit(T_GRO, in_container(), 0, 0);
 }

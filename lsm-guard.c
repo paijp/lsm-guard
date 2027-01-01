@@ -2,11 +2,13 @@
 // lsm-guard loader: attach the BPF LSM programs and log each hit to stdout
 // (the journal, under systemd). Refusals also run the notify helper.
 //
-//   lsm-guard perf=MODE userns=MODE module=MODE netfilter=MODE tc=MODE
-//             pin=MODE pinmax=N
-//                                                   MODE: off | watch | block
+//   lsm-guard TARGET=MODE... [pinmax=N] [tunmax=N]
+//     MODE: off | watch | block | blockall | blockcontainer | blockhost
+//   lsm-guard release
 //
-// The programs stay attached only while this process runs.
+// The programs are pinned, and go on refusing when this process ends; release removes
+// them. What cannot be used (a mode that does not exist, a hook that this kernel does not
+// have) is left out and reported as a problem. Everything else still works.
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -18,17 +20,20 @@
 #include <time.h>
 #include <unistd.h>
 #include <sys/types.h>
+#include <stdarg.h>
+#include <bpf/btf.h>
 #include <bpf/libbpf.h>
 #include "lsm-guard.h"
 #include "lsm-guard.skel.h"
 
 #define PINS   "/sys/fs/bpf/lsm-guard"
 #define READY  "/run/lsm-guard.ready"
+#define PROBLEMS "/run/lsm-guard.problems"
 #define NOTIFY "/usr/local/lib/lsm-guard/notify"
 
 static const char *const targets[T_MAX] = { "perf", "userns", "module", "netfilter", "tc", "pin",
 	"sockopt", "mptcp", "ipsec", "ipv6", "gro", "chroot", "tun", "ulp", "packet", "sysctl" };
-static const char *const modes[] = { "off", "watch", "block" };
+static const char *const modes[M_MAX] = { "off", "watch", "blockall", "blockcontainer", "blockhost" };
 static volatile sig_atomic_t stop;
 static unsigned long long pinmax = 100000, tunmax;
 
@@ -36,7 +41,7 @@ static void on_signal(int sig) { (void)sig; stop = 1; }
 
 /* No arguments from the event: notify reads the journal. It limits the mail;
  * the limit here only keeps a flood of refusals from becoming one of forks. */
-static void notify(void)
+static void notify(const char *what)
 {
 	static time_t last;
 	time_t now = time(NULL);
@@ -51,8 +56,27 @@ static void notify(void)
 			dup2(fd, 0); dup2(fd, 1); dup2(fd, 2);
 		}
 		signal(SIGCHLD, SIG_DFL);	/* or sendmail cannot wait for its children */
-		execl(NOTIFY, NOTIFY, "hit", (char *)NULL);
+		execl(NOTIFY, NOTIFY, what, (char *)NULL);
 		_exit(127);
+	}
+}
+
+/* something does not work as it was set: into the log, make status, and a mail */
+static int problem_count;
+static void __attribute__((format(printf, 1, 2))) problem(const char *fmt, ...)
+{
+	char text[300];
+	va_list ap;
+	FILE *f;
+
+	va_start(ap, fmt);
+	vsnprintf(text, sizeof(text), fmt, ap);
+	va_end(ap);
+	printf("LSM-GUARD problem: %s\n", text);
+	f = fopen(PROBLEMS, problem_count++ ? "a" : "w");
+	if (f) {
+		fprintf(f, "%s\n", text);
+		fclose(f);
 	}
 }
 
@@ -93,10 +117,10 @@ static int on_event(void *ctx, void *data, size_t len)
 	if (e.target == T_SOCKOPT)
 		printf(" level=%u option=%u", e.msg >> 16, e.msg & 0xffff);
 	if (e.target == T_PIN)
-		printf(" pinned+asked=%u", e.msg);
+		printf(e.msg ? " asked=%u" : " pins-of-one-page=too-many", e.msg);
 	putchar('\n');
 	if (e.refused)
-		notify();
+		notify("hit");
 	return 0;
 }
 
@@ -118,12 +142,12 @@ static unsigned long long ksym(const char *want)
 }
 
 /* the same, but without it the target is off */
-static unsigned long long need(const char *what, int *mode)
+static unsigned long long need(const char *what, const char *target, int *mode)
 {
 	unsigned long long addr = ksym(what);
 
 	if (!addr) {
-		fprintf(stderr, "%s not found, its target is off\n", what);
+		problem("%s=off: this kernel has no %s", target, what);
 		*mode = M_OFF;
 	}
 	return addr;
@@ -182,44 +206,210 @@ static int pin_all(struct lsm_guard_bpf *skel)
 	return 0;
 }
 
-static int parse(int argc, char **argv, int *mode)
+/* "block" means what it meant in v0.2.0: containers only for userns and module. */
+static int mode_of(int target, const char *name)
 {
-	int i, t, m;
+	int m;
 
-	/* leave argv alone: ps and selftest.sh read the modes from it */
+	if (!strcmp(name, "block"))
+		return target == T_USERNS || target == T_MODULE ? M_CONTAINER : M_ALL;
+	for (m = 0; m < M_MAX; m++)
+		if (!strcmp(name, modes[m]))
+			return m;
+	return -1;
+}
+
+static int number(const char *s, unsigned long long low, unsigned long long high, unsigned long long *to)
+{
+	unsigned long long n;
+	char *end;
+
+	errno = 0;
+	n = strtoull(s, &end, 10);
+	if (*s < '0' || *s > '9' || *end || errno || n < low || n > high)
+		return -1;
+	*to = n;
+	return 0;
+}
+
+/* One wrong word must not turn everything off: use watch or the default instead. */
+static void parse(int argc, char **argv, int *mode)
+{
+	int i, t;
+
+	/* leave argv alone: selftest.sh reads the modes from it */
 	for (i = 1; i < argc; i++) {
 		const char *eq = strchr(argv[i], '=');
-		size_t len;
+		size_t len = eq ? (size_t)(eq - argv[i]) : 0;
 
-		if (!eq)
-			return -1;
-		len = eq - argv[i];
 		if (len == 6 && !strncmp(argv[i], "pinmax", 6)) {
-			char *end;
-
-			pinmax = strtoull(eq + 1, &end, 10);
-			if (*end || pinmax < 1 || pinmax > 500000)
-				return -1;
+			if (number(eq + 1, 1, 500000, &pinmax))
+				problem("PINMAX must be 1 to 500000, using %llu", pinmax);
 			continue;
 		}
 		if (len == 6 && !strncmp(argv[i], "tunmax", 6)) {
-			char *end;
-
-			tunmax = strtoull(eq + 1, &end, 10);
-			if (*end || (tunmax && tunmax < 1514))
-				return -1;
+			if (strcmp(eq + 1, "0") && number(eq + 1, 1514, 1000000, &tunmax))
+				problem("TUNMAX must be 0 or 1514 to 1000000, using 0: no limit");
 			continue;
 		}
 		for (t = 0; t < T_MAX; t++)
-			if (strlen(targets[t]) == len && !strncmp(argv[i], targets[t], len))
+			if (len && strlen(targets[t]) == len && !strncmp(argv[i], targets[t], len))
 				break;
-		for (m = 0; m < 3 && strcmp(eq + 1, modes[m]); m++)
-			;
-		if (t == T_MAX || m == 3)
-			return -1;
-		mode[t] = m;
+		if (t == T_MAX) {
+			problem("not understood: %.40s", argv[i]);
+			continue;
+		}
+		mode[t] = mode_of(t, eq + 1);
+		if (mode[t] < 0) {
+			problem("%s has no mode \"%.20s\", using watch", targets[t], eq + 1);
+			mode[t] = M_WATCH;
+		}
 	}
-	return argc > 1 ? 0 : -1;
+}
+
+/* which targets a program serves */
+static const struct { const char *prog; int a, b; } uses[] = {
+	{ "on_perf", T_PERF, -1 }, { "on_userns", T_USERNS, -1 }, { "on_module", T_MODULE, -1 },
+	{ "on_netfilter", T_NETFILTER, -1 }, { "on_tc", T_TC, -1 },
+	{ "on_pin", T_PIN, -1 }, { "on_pin_fast", T_PIN, -1 }, { "on_pin_remote", T_PIN, -1 },
+	{ "on_pin_unlocked", T_PIN, -1 }, { "got_pin", T_PIN, -1 }, { "got_pin_fast", T_PIN, -1 },
+	{ "got_pin_remote", T_PIN, -1 }, { "got_pin_unlocked", T_PIN, -1 },
+	{ "on_sockopt", T_SOCKOPT, -1 }, { "on_getsockopt", T_SOCKOPT, -1 },
+	{ "on_mptcp", T_MPTCP, -1 }, { "on_ipsec", T_IPSEC, -1 },
+	{ "on_ipv6", T_IPV6, -1 }, { "on_route6", T_IPV6, -1 },
+	{ "on_ethtool", T_GRO, T_IPV6 }, { "on_ethtool32", T_GRO, T_IPV6 },
+	{ "on_ethtool_nl", T_GRO, -1 }, { "on_tun", T_GRO, -1 }, { "on_enter", T_CHROOT, -1 },
+	{ "on_tunset", T_TUN, -1 }, { "on_tunset32", T_TUN, -1 }, { "on_tun_header", T_TUN, -1 },
+	{ "on_write_size", T_TUN, -1 }, { "on_tun_size", T_TUN, -1 },
+	{ "on_ulp", T_ULP, -1 }, { "on_packet", T_PACKET, -1 }, { "on_sysctl", T_SYSCTL, -1 },
+};
+
+static int wanted(const char *prog, const int *mode)
+{
+	size_t i;
+
+	/* these run at every read and write of every program: only if there is a limit */
+	if (!tunmax && (!strcmp(prog, "on_write_size") || !strcmp(prog, "on_tun_size")))
+		return 0;
+	for (i = 0; i < sizeof(uses) / sizeof(uses[0]); i++)
+		if (!strcmp(prog, uses[i].prog))
+			return mode[uses[i].a] || (uses[i].b >= 0 && mode[uses[i].b]);
+	return 0;
+}
+
+/* does this kernel have what the program hangs on? */
+static int has_hook(const struct bpf_program *p)
+{
+	static struct btf *kernel;
+	const char *sec = bpf_program__section_name(p), *hook = strchr(sec, '/');
+	char name[128];
+
+	if (!kernel)
+		kernel = btf__load_vmlinux_btf();
+	if (!kernel || !hook)
+		return 1;	/* loading will tell */
+	snprintf(name, sizeof(name), "%s%s", strncmp(sec, "lsm/", 4) ? "" : "bpf_lsm_", hook + 1);
+	return btf__find_by_name_kind(kernel, name, BTF_KIND_FUNC) > 0;
+}
+
+static unsigned long long node_stat, ethtool_family;
+
+/* open and load the programs for these modes; NULL if the kernel does not take them */
+static struct lsm_guard_bpf *load(const int *mode, int tell)
+{
+	struct lsm_guard_bpf *skel = lsm_guard_bpf__open();
+	struct bpf_program *p;
+	int i, err;
+
+	if (!skel)
+		return NULL;
+	skel->rodata->pin_max = pinmax;
+	skel->rodata->node_stat = node_stat;
+	skel->rodata->ethtool_family = ethtool_family;
+	skel->rodata->tun_max = tunmax;
+	for (i = 0; i < T_MAX; i++)
+		skel->rodata->mode[i] = mode[i];
+	bpf_object__for_each_program(p, skel->obj) {
+		const char *name = bpf_program__name(p);
+		int want = wanted(name, mode);
+
+		if (want && !has_hook(p)) {
+			if (tell)
+				problem("%s left out: this kernel has no %s", name, bpf_program__section_name(p));
+			want = 0;
+		}
+		bpf_program__set_autoload(p, want);
+	}
+	err = lsm_guard_bpf__load(skel);
+	if (err) {
+		lsm_guard_bpf__destroy(skel);
+		errno = -err;
+		return NULL;
+	}
+	return skel;
+}
+
+/* The kernel takes all programs or none. If it takes none, find the targets that it
+ * does not like, and go on without those. */
+static struct lsm_guard_bpf *load_what_works(int *mode)
+{
+	struct lsm_guard_bpf *skel = load(mode, 1);
+	int one[T_MAX], t;
+
+	if (skel)
+		return skel;
+	for (t = 0; t < T_MAX; t++) {
+		if (!mode[t])
+			continue;
+		memset(one, 0, sizeof(one));
+		one[t] = mode[t];
+		skel = load(one, 0);
+		if (!skel) {
+			problem("%s=off: the kernel does not take its programs (%s)", targets[t], strerror(errno));
+			mode[t] = M_OFF;
+		}
+		lsm_guard_bpf__destroy(skel);
+	}
+	return load(mode, 0);
+}
+
+static int attach(struct lsm_guard_bpf *skel)
+{
+	struct bpf_object_skeleton *s = skel->skeleton;
+	int i, n = 0;
+
+	for (i = 0; i < s->prog_cnt; i++) {
+		struct bpf_program *p = *s->progs[i].prog;
+
+		if (!bpf_program__autoload(p))
+			continue;
+		*s->progs[i].link = bpf_program__attach(p);
+		if (*s->progs[i].link)
+			n++;
+		else
+			problem("%s left out: cannot attach (%s)", s->progs[i].name, strerror(errno));
+	}
+	return n;
+}
+
+/* Without bpf in this list the programs load and attach, but are never called. */
+static int bpf_lsm_on(void)
+{
+	char list[512] = ",", *nl;
+	FILE *f = fopen("/sys/kernel/security/lsm", "r");
+
+	if (!f) {
+		problem("cannot read /sys/kernel/security/lsm: not sure that anything is refused");
+		return 1;
+	}
+	if (!fgets(list + 1, sizeof(list) - 2, f))
+		list[1] = 0;
+	fclose(f);
+	nl = strchr(list, '\n');
+	if (nl)
+		*nl = 0;
+	strcat(list, ",");
+	return strstr(list, ",bpf,") != NULL;
 }
 
 int main(int argc, char **argv)
@@ -234,8 +424,9 @@ int main(int argc, char **argv)
 		release(NULL);
 		return 0;
 	}
-	if (parse(argc, argv, mode)) {
-		fprintf(stderr, "usage: lsm-guard TARGET=off|watch|block... [pinmax=1-500000] [tunmax=0|1514-] | release\n");
+	if (argc < 2) {
+		fprintf(stderr, "usage: lsm-guard TARGET=off|watch|block|blockall|blockcontainer|blockhost... "
+			"[pinmax=1-500000] [tunmax=0|1514-] | release\n");
 		return 2;
 	}
 	setvbuf(stdout, NULL, _IOLBF, 0);
@@ -243,62 +434,31 @@ int main(int argc, char **argv)
 	signal(SIGINT, on_signal);
 	signal(SIGTERM, on_signal);
 	unlink(READY);
+	unlink(PROBLEMS);
 
-	skel = lsm_guard_bpf__open();
-	if (!skel) {
-		fprintf(stderr, "open failed: %s\n", strerror(errno));
+	parse(argc, argv, mode);
+	if (!bpf_lsm_on()) {
+		problem("nothing can be refused: no bpf in /sys/kernel/security/lsm (kernel parameter lsm=)");
 		return 1;
 	}
-	if (mode[T_PIN] != M_OFF) {
-		skel->rodata->pin_max = pinmax;
-		skel->rodata->node_stat = need("vm_node_stat", &mode[T_PIN]);
+	if (mode[T_PIN])
+		node_stat = need("vm_node_stat", "pin", &mode[T_PIN]);
+	if (mode[T_GRO])
+		ethtool_family = need("ethtool_genl_family", "gro", &mode[T_GRO]);
+	skel = load_what_works(mode);
+	if (!skel) {
+		problem("nothing is refused: cannot load (%s)", strerror(errno));
+		return 1;
 	}
-	if (mode[T_GRO] != M_OFF)
-		skel->rodata->ethtool_family = need("ethtool_genl_family", &mode[T_GRO]);
-#define USE(prog, target) bpf_program__set_autoload(skel->progs.prog, mode[target] != M_OFF)
-	USE(on_perf, T_PERF);
-	USE(on_userns, T_USERNS);
-	USE(on_module, T_MODULE);
-	USE(on_netfilter, T_NETFILTER);
-	USE(on_tc, T_TC);
-	USE(on_pin, T_PIN);
-	USE(on_pin_fast, T_PIN);
-	USE(on_pin_remote, T_PIN);
-	USE(on_pin_unlocked, T_PIN);
-	USE(on_sockopt, T_SOCKOPT);
-	USE(on_getsockopt, T_SOCKOPT);
-	USE(on_mptcp, T_MPTCP);
-	USE(on_ipsec, T_IPSEC);
-	USE(on_ipv6, T_IPV6);
-	USE(on_route6, T_IPV6);
-	/* these two serve both targets */
-	bpf_program__set_autoload(skel->progs.on_ethtool, mode[T_GRO] || mode[T_IPV6]);
-	bpf_program__set_autoload(skel->progs.on_ethtool32, mode[T_GRO] || mode[T_IPV6]);
-	USE(on_ethtool_nl, T_GRO);
-	USE(on_tun, T_GRO);
-	USE(on_enter, T_CHROOT);
-	USE(on_tunset, T_TUN);
-	USE(on_tunset32, T_TUN);
-	/* these run at every read and write of every program: only if there is a limit */
-	bpf_program__set_autoload(skel->progs.on_write_size, mode[T_TUN] && tunmax);
-	bpf_program__set_autoload(skel->progs.on_tun_size, mode[T_TUN] && tunmax);
-	USE(on_tun_header, T_TUN);
-	skel->rodata->tun_max = tunmax;
-	USE(on_ulp, T_ULP);
-	USE(on_packet, T_PACKET);
-	USE(on_sysctl, T_SYSCTL);
-	for (i = 0; i < T_MAX; i++)
-		skel->rodata->mode[i] = mode[i];
-	err = lsm_guard_bpf__load(skel);
-	if (!err)
-		err = lsm_guard_bpf__attach(skel);
-	if (err) {
-		fprintf(stderr, "load/attach failed: %d (is 'bpf' in /sys/kernel/security/lsm?)\n", err);
+	if (!attach(skel)) {
+		problem("nothing is refused: no program is attached");
+		err = 1;
 		goto out;
 	}
 	err = pin_all(skel);
 	if (err)	/* they still work, but only as long as this process */
-		fprintf(stderr, "cannot pin to " PINS ": %d\n", err);
+		problem("cannot pin to " PINS " (%s): a restart leaves a gap, and the programs of before go on",
+			strerror(-err));
 	rb = ring_buffer__new(bpf_map__fd(skel->maps.events), on_event, NULL, NULL);
 	if (!rb) {
 		err = -errno;
@@ -310,6 +470,8 @@ int main(int argc, char **argv)
 		printf(" %s=%s", targets[i], modes[mode[i]]);
 	putchar('\n');
 	close(open(READY, O_WRONLY | O_CREAT | O_TRUNC, 0644));
+	if (problem_count)
+		notify("problem");
 
 	while (!stop) {
 		err = ring_buffer__poll(rb, 1000);

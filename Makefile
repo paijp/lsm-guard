@@ -13,7 +13,8 @@ ARCH := $(shell uname -m | sed 's/x86_64/x86/; s/aarch64/arm64/')
 
 help:
 	@printf "  make install                 build, and start with every target on watch\n"
-	@printf "  make set PERF=block          change a mode, off|watch|block, of\n"
+	@printf "  make set PERF=block          change a mode: off, watch, blockall, blockcontainer,\n"
+	@printf "                               blockhost, or block (as in v0.2.0), of\n"
 	@printf "                               PERF USERNS MODULE NETFILTER TC PIN\n"
 	@printf "                               SOCKOPT MPTCP IPSEC IPV6 GRO CHROOT TUN ULP PACKET SYSCTL\n"
 	@printf "  make set MAILTO=you@example  mail on a refusal (at most every 10 min)\n"
@@ -61,7 +62,10 @@ install:
 
 set:
 	@for kv in $(foreach k,PERF USERNS MODULE NETFILTER TC PIN SOCKOPT MPTCP IPSEC IPV6 GRO CHROOT TUN ULP PACKET SYSCTL,$(if $($(k)),$(k)=$($(k)))); do \
-	  case $$kv in *=off|*=watch|*=block) ;; *) echo "bad mode: $$kv"; exit 1 ;; esac; \
+	  case $$kv in *=off|*=watch|*=block|*=blockall|*=blockcontainer|*=blockhost) ;; *) echo "bad mode: $$kv"; exit 1 ;; esac; done; \
+	$(if $(PINMAX),[ "$(PINMAX)" -ge 1 ] && [ "$(PINMAX)" -le 500000 ] || { echo "PINMAX: 1 to 500000"; exit 1; };) \
+	$(if $(TUNMAX),[ "$(TUNMAX)" -eq 0 ] || { [ "$(TUNMAX)" -ge 1514 ] && [ "$(TUNMAX)" -le 1000000 ]; } || { echo "TUNMAX: 0, or 1514 to 1000000"; exit 1; };) \
+	for kv in $(foreach k,PERF USERNS MODULE NETFILTER TC PIN SOCKOPT MPTCP IPSEC IPV6 GRO CHROOT TUN ULP PACKET SYSCTL,$(if $($(k)),$(k)=$($(k)))); do \
 	  sed -i "/^$${kv%%=*}=/d" $(CONF); echo "$$kv" >> $(CONF); done
 	@$(if $(PINMAX),sed -i '/^PINMAX=/d' $(CONF); echo 'PINMAX=$(PINMAX)' >> $(CONF))
 	@$(if $(TUNMAX),sed -i '/^TUNMAX=/d' $(CONF); echo 'TUNMAX=$(TUNMAX)' >> $(CONF))
@@ -73,6 +77,7 @@ set:
 status:
 	@grep -E '^(PERF|USERNS|MODULE|NETFILTER|TC|PIN|PINMAX|TUNMAX|SOCKOPT|MPTCP|IPSEC|IPV6|GRO|CHROOT|TUN|ULP|PACKET|SYSCTL|MAILTO)=' $(CONF)
 	@echo "service: $$(systemctl is-active lsm-guard) $$([ -e /run/lsm-guard.ready ] && echo attached || echo 'NOT attached')"
+	@[ ! -s /run/lsm-guard.problems ] || sed 's/^/PROBLEM: /' /run/lsm-guard.problems
 	@echo "programs pinned in the kernel: $$(find /sys/fs/bpf/lsm-guard -type f 2>/dev/null | wc -l)"
 
 log:

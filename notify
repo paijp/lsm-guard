@@ -2,7 +2,7 @@
 # Mail MAILTO (from /etc/lsm-guard.conf) about a refusal, or about the guard
 # being down. Refusals are mailed at most once per 10 minutes; the journal keeps
 # what the program logs.
-#   notify hit | down | test
+#   notify hit | problem | down | test
 CONF=/etc/lsm-guard.conf
 STAMP=/run/lsm-guard.lastmail
 MAILTO=$(sed -n 's/^MAILTO=//p' "$CONF" 2>/dev/null)
@@ -13,13 +13,16 @@ if [ -z "$MAILTO" ] || [ ! -x /usr/sbin/sendmail ]; then
 fi
 HOST=$(hostname -f 2>/dev/null || hostname)
 
-# once <stampfile> <seconds>: true at most once per <seconds>
+# once <stampfile> <seconds>: false if one was mailed in the last <seconds>, or is being
+# mailed now. The time is noted after mailing: a mail that is cut off does not count.
 once() {
-	now=$(date +%s)
-	last=$(cat "$1" 2>/dev/null || echo 0)
-	[ $((now - last)) -ge "$2" ] || return 1
-	echo "$now" > "$1"
+	exec 9>>"$1.lock"
+	flock -n 9 || return 1
+	last=$(cat "$1" 2>/dev/null)
+	[ $(($(date +%s) - ${last:-0})) -ge "$2" ] || return 1
+	stamp=$1
 }
+stamp=
 
 case "$1" in
 hit)
@@ -31,6 +34,14 @@ hit)
 This may be an attack, or a program that needs what is blocked (make test
 causes it too). Further refusals in the next 10 minutes are logged but not
 mailed: look at the log as well."
+	;;
+problem)
+	once "$STAMP.problem" 3600 || exit 0
+	sleep 1
+	subj="lsm-guard has a problem on $HOST"
+	body="It runs, but not as it was set:
+
+$(cat /run/lsm-guard.problems)"
 	;;
 down)
 	once "$STAMP.down" 3600 || exit 0
@@ -47,7 +58,7 @@ test)
 *) exit 2 ;;
 esac
 
-if ! /usr/sbin/sendmail -f "noreply@$HOST" "$MAILTO" <<MAIL; then
+if ! /usr/sbin/sendmail -i -f "noreply@$HOST" "$MAILTO" <<MAIL; then
 From: lsm-guard <noreply@$HOST>
 To: $MAILTO
 Subject: $subj
@@ -61,3 +72,4 @@ MAIL
 	logger -t lsm-guard "sendmail failed ($1)"
 	exit 1
 fi
+[ -z "$stamp" ] || date +%s > "$stamp"

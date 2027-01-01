@@ -58,8 +58,10 @@ try:
      "tun-napi": lambda: os.write(fds[5], b"\x45" + bytes(19)),
      "tun-header": lambda: fcntl.ioctl(fds[5], 0x400454D8, struct.pack("i", 12)),
      "tun-vnet": lambda: os.write(fds[5], bytes(10) + b"\x45" + bytes(19)),
+     "tun-size": lambda: os.write(fds[5], b"\x45" + bytes(int(sys.argv[2]) - 1)),
      "tun-link": lambda: fcntl.ioctl(fds[5], 0x400454CD, 1)}[sys.argv[1]]()
 except OSError as e:
-    sys.exit(13 if e.errno == 1 else 0)
+    print("errno", e.errno, e.strerror, file=sys.stderr)
+    sys.exit(13 if e.errno in (1, 105) else 0)
 finally:
     os.kill(child, 9)

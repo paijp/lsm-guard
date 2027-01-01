@@ -4,7 +4,8 @@ Description=lsm-guard (BPF LSM limits for containers and unprivileged users)
 # shutting down it stops after them. If it cannot start, they are started anyway,
 # after 30 seconds at most.
 Before=network.target podman-restart.service
-StartLimitIntervalSec=120
+# three starts that hang take almost two minutes
+StartLimitIntervalSec=300
 StartLimitBurst=3
 OnFailure=lsm-guard-down.service
 

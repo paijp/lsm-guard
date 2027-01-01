@@ -132,4 +132,5 @@ try:
     what()
 except OSError as e:
     # any other error comes from behind the check
+    print("errno", e.errno, e.strerror, file=sys.stderr)
     sys.exit(13 if e.errno in (1, 92, 97) else 0)
