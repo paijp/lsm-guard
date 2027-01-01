@@ -87,8 +87,9 @@ check "ipsec, container root" "$(want ipsec)" ct $MORE ipsec
 if $MORE ipv6; then
 	check "multicast6, user in a namespace" "$([ "$(m ipv6)" = block ] && echo refused || want sockopt)" own $MORE multicast6
 	check "ipv6, host user" allowed user $MORE ipv6
-	check "ipv6, user in a namespace" allowed own $MORE ipv6
-	for t in raw6 route6; do check "$t, user in a namespace" "$(want ipv6)" own $MORE $t; done
+	check "ipv6, rootless container" allowed own unshare --pid --fork $MORE ipv6
+	check "raw6, rootless container" "$(want ipv6)" own unshare --pid --fork $MORE raw6
+	for t in ipv6 raw6 route6; do check "$t, user in a namespace" "$(want ipv6)" own $MORE $t; done
 	check "route4, user in a namespace" allowed own $MORE route4
 else
 	echo "skip ipv6: this kernel runs without it"

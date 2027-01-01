@@ -9,7 +9,9 @@ hours, and nobody but the author has reviewed them.
    particular.
    - Tried with every target on `block`: nginx with `listen [::]` on the host, in a rootful
      and in a rootless container. `IPV6` refused all IPv6 sockets at first, and nginx did
-     not start in the rootless one; now it refuses only raw ones.
+     not start in the rootless one; now it refuses only raw ones in a
+     container, and all outside of one, where `pasta` runs: with some IPv6 but no right
+     to set routes, `pasta` fails.
    - To try: images as they come from a registry, httpd, PHP and MariaDB in a rootless
      container, and `ping` there.
    - Found so far: `named` did not start, because it shares UDP ports

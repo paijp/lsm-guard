@@ -12,7 +12,7 @@
 //   sockopt socket options that servers rarely need, by anyone but root on the host
 //   mptcp   opening an MPTCP socket, by anyone but root on the host
 //   ipsec   IPsec (xfrm) settings, by anyone but root on the host
-//   ipv6    raw IPv6 sockets and IPv6 routes, inside a user namespace of one's own
+//   ipv6    IPv6 sockets (in a container only raw ones) and IPv6 routes, inside a user namespace of one's own
 //   sysctl  writing a few settings in /proc/sys, by anyone but root on the host
 //   packet  packet sockets (AF_PACKET, AF_XDP), inside a user namespace of one's own
 //   gro     what turns on receive offload (GRO), inside a user namespace of one's own
@@ -289,7 +289,7 @@ int BPF_PROG(on_ulp, struct socket *sock, int level, int opt)
 	return host_root(c) ? 0 : hit(T_ULP, c, 0, 0);
 }
 
-/* The error is that of a kernel without the protocol: programs fall back to others. */
+/* The errors are those of a kernel without the protocol: programs fall back to others. */
 SEC("lsm/socket_create")
 int BPF_PROG(on_mptcp, int family, int type, int protocol, int kern)
 {
@@ -304,10 +304,16 @@ int BPF_PROG(on_mptcp, int family, int type, int protocol, int kern)
 SEC("lsm/socket_create")
 int BPF_PROG(on_ipv6, int family, int type, int protocol, int kern)
 {
-	/* AF_INET6, SOCK_RAW. Others are left alone: servers listen on [::] by default. */
-	if (kern || family != 10 || type != 3 || !own_userns())
+	int c;
+
+	if (kern || family != 10 || !own_userns())	/* AF_INET6 */
 		return 0;
-	return hit(T_IPV6, in_container(), 0, 0);
+	/* In a container only SOCK_RAW: servers there listen on [::] by default. Outside,
+	 * pasta has to find no IPv6 at all, or it fails when it may not set the routes. */
+	c = in_container();
+	if (c && type != 3)
+		return 0;
+	return hit(T_IPV6, c, 0, 0) ? -97 : 0;	/* EAFNOSUPPORT */
 }
 
 /* Settings that root in a network namespace of its own may change, and that some bugs

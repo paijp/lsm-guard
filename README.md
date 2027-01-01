@@ -55,7 +55,7 @@ targets. v0.1.0 does not have `netfilter=` and `tc=` there.
 | `sockopt` (prototype) | socket options: zero copy, `SO_CNX_ADVICE`, filters for `SO_REUSEPORT`, `SO_REUSEPORT` for UDP, multicast routing | everyone except root on the host; services on the host with `CAP_NET_BIND_SERVICE`, such as `named`, may share UDP ports |
 | `mptcp` (prototype) | opening an MPTCP socket | everyone except root on the host |
 | `ipsec` (prototype) | IPsec (xfrm) settings | everyone except root on the host |
-| `ipv6` (prototype) | raw IPv6 sockets, and changing IPv6 routes | whoever is in a user namespace of its own |
+| `ipv6` (prototype) | IPv6 sockets (in a container only raw ones), and changing IPv6 routes | whoever is in a user namespace of its own |
 | `packet` (prototype) | packet sockets (`AF_PACKET`, `AF_XDP`), as `tcpdump` and DHCP clients use them | whoever is in a user namespace of its own |
 | `sysctl` (prototype) | writing `ipfrag_high_thresh`, `ip6frag_high_thresh`, `nf_conntrack_frag6_high_thresh`, `tcp_child_ehash_entries` and `tcp_migrate_req` in `/proc/sys/net` | everyone except root on the host |
 | `gro` (prototype) | `ethtool`, and sending through `tun` in NAPI mode | whoever is in a user namespace of its own |
