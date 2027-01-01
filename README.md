@@ -53,7 +53,7 @@ targets. v0.1.0 does not have `netfilter=` and `tc=` there.
 | `pin` (prototype, not released) | pinning too many pages of memory; the program is killed | everyone, root on the host included |
 | `ulp` | attaching another protocol to a TCP socket (`TCP_ULP`: espintcp, tls, smc) | everyone except root on the host |
 | `sockopt` (prototype) | socket options: zero copy when sending and receiving, `SO_CNX_ADVICE`, filters for `SO_REUSEPORT`, `SO_REUSEPORT` for UDP, multicast routing | everyone except root on the host; services on the host with `CAP_NET_BIND_SERVICE`, such as `named`, may share UDP ports |
-| `mptcp` (prototype) | opening an MPTCP socket | everyone except root on the host |
+| `mptcp` (prototype) | opening an MPTCP socket, also by the path manager of the kernel | everyone except root on the host |
 | `ipsec` (prototype) | IPsec (xfrm) settings | everyone except root on the host |
 | `ipv6` (prototype) | IPv6 sockets (in a container only raw ones), and changing IPv6 routes | whoever is in a user namespace of its own |
 | `packet` (prototype) | packet sockets (`AF_PACKET`, `AF_XDP`), as `tcpdump` and DHCP clients use them, and raw IPv4 sockets | whoever is in a user namespace of its own |
@@ -105,7 +105,7 @@ lsm-guard.** No exploit was run; that an operation is refused was tested.
 | `module`, `ipsec`, `ipv6` | CVE-2026-143522 (many tunnels inside each other), if no tunnel module is loaded |
 | `packet` | CVE-2026-99835, 139219 (together with `net.ipv4.udp_mem`, see below) |
 | `sysctl` | CVE-2026-99709, 143292; also 143203, which needs `tcp_migrate_req` or a filter |
-| `mptcp` | CVE-2026-146163, 143148 |
+| `mptcp` | CVE-2026-146163, 143148, 157799 |
 | `chroot` | CVE-2026-146170 |
 | `tun` | CVE-2026-143197, 143731, 157536, 157725 (link type), 52940 (header), 99805 (with `TUNMAX`) |
 | `gro` | CVE-2026-143711 (tun) |

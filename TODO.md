@@ -45,8 +45,21 @@ hours, and nobody but the author has reviewed them.
 
 ## Known gaps, with user namespaces allowed
 
-Unfixed in RHEL 10 on 2027-01-01 and not covered by any target, judged from the
-descriptions only: CVE-2026-139219 without packet sockets, if that is possible.
+Unfixed in RHEL 10 on 2027-01-01. 280 CVEs were judged one by one from their
+descriptions and the source. Left to look at, in this order:
+
+- CVE-2026-143347 (receive memory of TCP, one connection fails) and 157697 (overlayfs,
+  copies files of others): no target, the effect looks small.
+- CVE-2026-99636, 143234, 146346, 100026: not clear yet whether they apply.
+- CVE-2026-143382, 146167, 143240: made harder, not closed.
+- To judge again, after targets were changed to look at the namespace of what is used:
+  CVE-2026-52940, 80840, 98954, 99805, 143136, 143138, 143149, 143201, 143348, 143579,
+  143711, 143731, 146101, 157467.
+- **Last: where two defences cover the same CVE, is one of them superfluous?** For example
+  because it only makes things harder while the other closes it. For each pair: what does
+  each cut, which CVEs depend on it alone, what are its side effects, and what remains if
+  the other one fails or is not loaded. Remove what does not earn its place.
+
 CVE-2026-146346 (keys) does not depend on a namespace, but it needs a process without a session keyring, and we found
 none that a user can start. Many others have not been looked at.
 

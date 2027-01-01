@@ -316,13 +316,15 @@ int BPF_PROG(on_ulp, struct socket *sock, int level, int opt)
 	return host_root(c) ? 0 : hit(T_ULP, c, 0, 0);
 }
 
-/* The errors are those of a kernel without the protocol: programs fall back to others. */
+/* The errors are those of a kernel without the protocol: programs fall back to others.
+ * Sockets that the kernel opens itself count too: its path manager opens a listener when
+ * it is told to over netlink, and runs as whoever asked. */
 SEC("lsm/socket_create")
 int BPF_PROG(on_mptcp, int family, int type, int protocol, int kern)
 {
 	int c;
 
-	if (kern || protocol != 262)	/* IPPROTO_MPTCP */
+	if (protocol != 262)	/* IPPROTO_MPTCP */
 		return 0;
 	c = in_container();
 	return host_root(c) || !hit(T_MPTCP, c, 0, 0) ? 0 : -92;	/* ENOPROTOOPT */

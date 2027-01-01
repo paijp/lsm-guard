@@ -1,6 +1,6 @@
 # Try one operation. Exit 0 if the kernel takes it, 13 if it is refused, 77 if this
 # machine cannot try it. Nothing outside this process is changed.
-import ctypes, fcntl, os, socket, struct, sys, tempfile, time
+import ctypes, fcntl, os, socket, struct, subprocess, sys, tempfile, time
 
 libc = ctypes.CDLL(None, use_errno=True)
 NEWUSER = 0x10000000
@@ -26,6 +26,16 @@ def genl_id(name):
         if t == 1:
             return struct.unpack("H", d[4:6])[0]
         d = d[(n + 3) & ~3:]
+
+def mptcp_endpoint():
+    # the path manager opens a listener for an address with a port
+    p = subprocess.run("ip link set lo up; ip mptcp endpoint add 127.0.0.1 port 18299 signal",
+                       shell=True, capture_output=True, text=True)
+    if "Protocol not available" in p.stderr:
+        raise OSError(92, "refused")
+    if p.returncode:
+        print(p.stderr)
+        sys.exit(77)
 
 def ethtool():
     ask = ctypes.create_string_buffer(struct.pack("I", 0x2b), 256)           # is GRO on?
@@ -95,6 +105,7 @@ what = {
     "multicast": lambda: option(0, 200, socket.SOCK_RAW, proto=2),
     "multicast6": lambda: option(41, 200, socket.SOCK_RAW, family=socket.AF_INET6, proto=58),
     "mptcp": lambda: socket.socket(socket.AF_INET, socket.SOCK_STREAM, 262),
+    "mptcp-endpoint": mptcp_endpoint,
     "ipsec": lambda: netlink(6, 0x1d, b"\0" * 4),              # how many states are there?
     "ipv6": lambda: socket.socket(socket.AF_INET6, socket.SOCK_DGRAM),
     "raw6": lambda: socket.socket(socket.AF_INET6, socket.SOCK_RAW, 58),
@@ -109,7 +120,7 @@ what = {
     "enter": lambda: enter(False),
     "enter-chroot": lambda: enter(True),
 }[sys.argv[1]]
-if sys.argv[1] == "mptcp":
+if sys.argv[1].startswith("mptcp"):
     try:
         open("/proc/sys/net/mptcp/enabled", "w").write("1")      # only in a network namespace of its own
     except OSError:

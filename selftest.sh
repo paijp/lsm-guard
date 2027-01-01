@@ -83,6 +83,8 @@ check "multicast, host root" allowed unshare -n $MORE multicast
 check "multicast, user in a namespace" "$(want sockopt)" own $MORE multicast
 check "mptcp, host root" allowed unshare -n $MORE mptcp
 check "mptcp, user in a namespace" "$(want mptcp)" own $MORE mptcp
+check "mptcp-endpoint, host root" allowed unshare -n $MORE mptcp-endpoint
+check "mptcp-endpoint, user in a namespace" "$(want mptcp)" own $MORE mptcp-endpoint
 check "ipsec, host root" allowed $MORE ipsec
 check "ipsec, user in a namespace" "$(want ipsec)" own $MORE ipsec
 check "ipsec, container root" "$(want ipsec)" ct $MORE ipsec
