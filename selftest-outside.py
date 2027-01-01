@@ -1,6 +1,7 @@
 # A process outside a user namespace uses descriptors that were made inside. Its owner has
 # every right there, so the kernel takes these requests. All are harmless. Exit 0 if the
-# kernel takes the request, 13 if it is refused, 77 if it cannot be tried here.
+# kernel takes the request, 13 if it is refused, 77 if it cannot be tried here, 100 if
+# something else went wrong.
 import ctypes, fcntl, os, socket, struct, sys, time
 
 libc = ctypes.CDLL(None, use_errno=True)
@@ -62,6 +63,7 @@ try:
      "tun-link": lambda: fcntl.ioctl(fds[5], 0x400454CD, 1)}[sys.argv[1]]()
 except OSError as e:
     print("errno", e.errno, e.strerror, file=sys.stderr)
-    sys.exit(13 if e.errno in (1, 105) else 0)
+    # EIO: the device is not up, which the kernel finds out behind the check
+    sys.exit(13 if e.errno in (1, 105) else 0 if e.errno == 5 and sys.argv[1].startswith("tun-") else 100)
 finally:
     os.kill(child, 9)

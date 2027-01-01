@@ -17,35 +17,18 @@ hours, and nobody but the author has reviewed them.
    - Found so far: `named` did not start, because it shares UDP ports
      (`SO_REUSEPORT`). Services on the host with `CAP_NET_BIND_SERVICE` are exempt now.
      A name server or a QUIC server in a container is still refused.
-2. **The names of the modes. What a name means must not change with an update.**
-   - `MODULE=block` refused containers only in v0.2.0. On `dev` it refuses users on the
-     host too. Whoever has it set would get the wider meaning by updating.
-   - To consider: new modes such as `blockall`, `blockhost` and `blockcontainer`, with
-     `block` and `watch` meaning what they meant in v0.2.0. What should `watch` report?
-     Would the same modes make sense for the other targets?
-   - The same question for other changes of old targets on `dev`:
-     - root on the host, in a user namespace of its own, now counts as a user for
-       `PERF`, `NETFILTER` and `TC`;
-     - `systemctl stop lsm-guard` no longer allows everything again, `make off` does.
-
-3. **One mistake in the configuration keeps everything from loading**: a bad value such as
-   `PINMAX=abc`, or a hook that this kernel does not have. The old programs stay pinned and
-   hide it until the next reboot; then the server runs without any. Turn off only what is
-   affected, say so loudly, and check values in `make set`.
-4. **Without `bpf` in `/sys/kernel/security/lsm` it says "started" and refuses nothing.** Look
-   at that file at the start.
+2. Done on 2027-01-02: modes `blockall`, `blockcontainer` and `blockhost`, with `block` as in
+   v0.2.0; a mistake in the configuration leaves out only what it concerns; no start without
+   `bpf` in `lsm=`; `PIN` no longer kills bystanders; tests for `PIN` and `TUNMAX`, and where
+   users have no user namespaces.
+   What still differs from v0.2.0 with the same settings: root on the host, in a user
+   namespace of its own, counts as a user; `systemctl stop lsm-guard` no longer allows
+   everything again, `make off` does; `watch` reports more.
 
 ## To be checked
 
-- From the review on 2027-01-01, not done yet: `make test` has no tests for `PIN` and `TUNMAX`,
-  and reports failures where `user.max_user_namespaces` is 0; going back to v0.2.0 needs
-  `make off` first; a mail can be lost when the service restarts within 2 seconds; the
-  README still says in places that `MODULE` is for containers only.
-
 - A review by someone else. The part in the kernel has more than doubled.
 - Debian 13, mail on a refusal, and some days of use on `watch`.
-- `PIN` is not an exact limit, and kills whoever asks while too much is pinned, which can
-  be a database.
 - `GRO` and `TUN` do not apply to a rootful container that was given `CAP_NET_ADMIN`.
 - Rootless podman needs `tun` loaded before lsm-guard starts.
 

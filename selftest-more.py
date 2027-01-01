@@ -1,5 +1,6 @@
 # Try one operation. Exit 0 if the kernel takes it, 13 if it is refused, 77 if this
-# machine cannot try it. Nothing outside this process is changed.
+# machine cannot try it, 100 if something else went wrong. Nothing outside this process is
+# changed.
 import ctypes, fcntl, os, socket, struct, subprocess, sys, tempfile, time
 
 libc = ctypes.CDLL(None, use_errno=True)
@@ -131,6 +132,10 @@ if sys.argv[1].startswith("mptcp"):
 try:
     what()
 except OSError as e:
-    # any other error comes from behind the check
     print("errno", e.errno, e.strerror, file=sys.stderr)
-    sys.exit(13 if e.errno in (1, 92, 97) else 0)
+    if e.errno in (1, 92, 97):
+        sys.exit(13)
+    # these requests are not complete: the error that comes from behind the check
+    behind = {"zerocopy-receive": 22, "reuseport-filter": 22, "ulp": 2, "route6-ioctl": 3,
+              "anycast": 99, "tun": 5, "tun-napi": 5}
+    sys.exit(0 if behind.get(sys.argv[1]) == e.errno else 100)

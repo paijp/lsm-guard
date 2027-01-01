@@ -3,8 +3,8 @@
 A small BPF LSM program that narrows the kernel surface reachable from
 containers and unprivileged users: perf, user namespaces, module loading, and
 changes to the firewall (nftables) and to traffic control (tc). Each target can be
-`off`, `watch` (report only) or `block` (refuse with `EPERM`), on running
-containers, without recreating them.
+`off`, `watch` (report only) or refused, for containers, for users on the host or for both.
+This works on running containers, without recreating them.
 
 **Status: experimental, no long-term use yet.** The tests try the operations; no
 exploit has been run against lsm-guard.
@@ -17,7 +17,12 @@ exploit has been run against lsm-guard.
   - New targets `PIN`, `SOCKOPT`, `MPTCP`, `IPSEC`, `IPV6`, `GRO`,
     `CHROOT`, `TUN`, `PACKET` and
     `SYSCTL`.
-  - `MODULE` covers users on the host too, no longer only containers.
+  - New modes `blockall`, `blockcontainer` and `blockhost` for every target. `block` means what
+    it meant in v0.2.0, see [Modes](#modes).
+  - `watch` reports users on the host for `MODULE` and `USERNS` too, no longer only containers.
+  - One wrong word in the configuration, or something that the kernel does not have, no longer
+    keeps everything from starting. `make status` and a mail tell what was left out.
+  - Does not start where the kernel runs without the BPF LSM: it used to say "started".
   - The programs stay in the kernel when the service stops or restarts. To allow
     everything again: `make off`.
   - Root on the host counts as a user once it is in a user namespace of its own.
@@ -41,16 +46,33 @@ targets. v0.1.0 does not have `netfilter=` and `tc=` there.
 | Rocky Linux 10.3, 6.12.0-264.27.1.el10_3 | yes | not tried |
 | Debian 13, 6.12.122+deb13-amd64 | yes, except `perf` for users on the host, which the system refuses by itself | not tried |
 
+## Modes
+
+| Mode | Refused |
+|---|---|
+| `off` | nobody; the target is not loaded at all |
+| `watch` | nobody, only reported |
+| `blockall` | everyone the target is about, see below |
+| `blockcontainer` | only who is in a container; others are reported |
+| `blockhost` | only who is not in a container; others are reported |
+| `block` | as in v0.2.0: `blockcontainer` for `USERNS` and `MODULE`, `blockall` for all others |
+
+`block` stays, so that an update does not change what a setting means. For a new one we
+recommend the longer names.
+
+Most refusals are the error `EPERM`. `mptcp` and `ipv6` answer as a kernel without the protocol
+does, `TUNMAX` as if the packet were lost, and `pin` kills the program.
+
 ## Targets
 
 | Target | What | Who is affected |
 |---|---|---|
 | `perf` | `perf_event_open()` | everyone except root on the host |
-| `userns` | creating a user namespace | processes in a container |
+| `userns` | creating a user namespace | everyone except root on the host |
 | `module` | autoloading a kernel module | everyone except root on the host |
 | `netfilter` | messages of `nft`, `iptables-nft` and `conntrack` to the kernel | everyone except root on the host |
 | `tc` | changing traffic control (`tc`) | everyone except root on the host |
-| `pin` (prototype, not released) | pinning too many pages of memory; the program is killed | everyone, root on the host included |
+| `pin` (prototype) | pinning one page of memory too often; the program is killed | everyone, root on the host included |
 | `ulp` | attaching another protocol to a TCP socket (`TCP_ULP`: espintcp, tls, smc) | everyone except root on the host |
 | `sockopt` (prototype) | socket options: zero copy when sending and receiving, `SO_CNX_ADVICE`, filters for `SO_REUSEPORT`, `SO_REUSEPORT` for UDP, multicast routing | everyone except root on the host; services on the host with `CAP_NET_BIND_SERVICE`, such as `named`, may share UDP ports |
 | `mptcp` (prototype) | opening an MPTCP socket, also by the path manager of the kernel | everyone except root on the host |
@@ -67,27 +89,25 @@ a user namespace of its own counts as a user.
 
 ### The target `pin` (prototype)
 
-The kernel does not limit how many pages are pinned, and enough pins (about 2
-million of one small page) overflow its reference count. `PIN=block` kills a program
-that asks for
+The kernel does not limit how often a page is pinned, and enough pins (about 2
+million for a small page) overflow its reference count. `PIN=block` kills a program
 
-- more than 1024 pages (4 MB) in one call inside the kernel, or
-- more than `PINMAX` pages (default 100000) together with what is pinned already in
-  the whole machine.
+- that pins a page which then has more than `PINMAX` pins (default 100000), or
+- that asks for more than 1024 pages (4 MB) in one call inside the kernel. A large direct
+  read is not one such call: the kernel splits it into calls of up to 256 pages.
 
-A large direct read is not one such call: the kernel splits it into calls of up to
-256 pages.
+What others do does not matter: a database that reads and writes its own pages is not
+killed because somebody else pins too much.
 
 - **It is not an exact limit.** Calls that start at the same moment do not see each
   other. About 2000 of them would have to coincide to overflow the count. We keep it
   this way because it remembers nothing between calls, so there is no state that
   could go wrong.
-- **Whoever asks while too much is pinned is killed**, even if others pinned it. That
-  can be a database.
-- Not for servers that pin much on purpose: RDMA, devices passed to virtual machines,
-  XDP sockets or `io_uring` with large buffers.
-- Run it on `watch` first. When lsm-guard stops, it logs the most seen: `pin-peak`
-  (all pages) and `pin-call-peak` (one call).
+- Not for servers with programs that pin large areas at once: RDMA, devices passed to
+  virtual machines, XDP sockets or `io_uring` with large buffers.
+- When lsm-guard stops, it logs the most seen: `pin-peak` (all pages together) and
+  `pin-call-peak` (one call).
+- `make test` tries it only with a `PINMAX` below 256: `make set PINMAX=100`, test, and back.
 
 ### The other prototype targets
 
@@ -178,12 +198,12 @@ already stay until a reboot.
 | `/etc/modules-load.d/tun.conf` | `tun` | loads tun before lsm-guard starts |
 | `/etc/containers/containers.conf.d/90-pasta-mtu.conf` | `[network]`<br>`pasta_options = ["--mtu", "29984"]` | goes with `TUNMAX=30000`. Without it large downloads fail. With it they work at the same speed; only a single UDP packet of more than 30 KB is lost |
 
-Then every target of lsm-guard on `block`:
+Then every target of lsm-guard, `USERNS` only for containers:
 
 ```
-make set PERF=block USERNS=block MODULE=block NETFILTER=block TC=block PIN=block \
-         SOCKOPT=block MPTCP=block IPSEC=block IPV6=block GRO=block CHROOT=block \
-         TUN=block TUNMAX=30000 ULP=block PACKET=block SYSCTL=block
+make set PERF=blockall USERNS=blockcontainer MODULE=blockall NETFILTER=blockall TC=blockall \
+         PIN=blockall SOCKOPT=blockall MPTCP=blockall IPSEC=blockall IPV6=blockall GRO=blockall \
+         CHROOT=blockall TUN=blockall TUNMAX=30000 ULP=blockall PACKET=blockall SYSCTL=blockall
 ```
 
 Such a server stays weaker than one without user namespaces: a bug that is found tomorrow
@@ -287,7 +307,8 @@ attack needs, and from tests that those operations are refused.
 - **What lsm-guard does**: `make set USERNS=block` keeps containers from getting
   those rights through a new user namespace. `make set MODULE=block` keeps
   containers from causing `tun` to be loaded, and has no effect if it is loaded
-  already. **Neither stops users on the host**, and `USERNS=block` does not help
+  already. `blockall` instead of `block` does the same for users on the host; rootless podman
+  then stops working. `USERNS=block` does not help
   with a container that was given `CAP_NET_ADMIN` (`--cap-add NET_ADMIN`,
   `--privileged`), as VPN containers often are: it has these rights already.
 - **Side effects**: see [Side effects of USERNS and MODULE](#side-effects-of-userns-and-module).
@@ -311,8 +332,8 @@ attack needs, and from tests that those operations are refused.
   `install ip6_gre /bin/false` in a file in `/etc/modprobe.d`. This covers users
   on the host as well, which was tested on Rocky Linux 10. GRE tunnels stop working.
 - **What lsm-guard does**: the same two settings as for tun. With `MODULE=block`,
-  creating a GRE device from a container was refused in a test. If the module was
-  loaded already, or for an unprivileged user on the host, it was not. As with
+  creating a GRE device from a container was refused in a test, and with `MODULE=blockall`
+  from a user on the host too. If the module was loaded already, it was not. As with
   tun, `USERNS=block` does not help with a container that has `CAP_NET_ADMIN`.
 - **Side effects**: see below.
 
@@ -397,8 +418,8 @@ attack needs, and from tests that those operations are refused.
   `macvlan` and `macsec` to be loaded; before, they could. Podman networks of the
   type `macvlan` stop working.
 - **What lsm-guard does**: `MODULE=block` keeps containers from causing `macvlan`
-  and `macsec` to be loaded, but **not users on the host**. `NETFILTER` and `TC` do
-  not help.
+  and `macsec` to be loaded, and `MODULE=blockall` users on the host too. `NETFILTER` and `TC`
+  do not help.
 
 "Not fixed" for Rocky Linux 10 means that the changelog of
 6.12.0-264.29.1.el10_3 does not mention the CVE. Other distributions were not
@@ -411,7 +432,11 @@ checked.
   delivered local mail, and the container restarted without failed services.
   Whether services lose some of their isolation **was not checked**.
 - **`MODULE=block`**: a feature may stop working if a container is the first to
-  need its module. Load the module on the host beforehand to allow it.
+  need its module, and with `MODULE=blockall` also if a user or a service on the host is that does
+  not run as root. Load the module at boot to allow it (`/etc/modules-load.d`).
+- **`USERNS=blockall`**: rootless podman and the sandbox of browsers stop working. Services that
+  root starts are not affected, unless they make a user namespace after they changed to
+  their own user.
 
 ### Side effects of NETFILTER and TC
 
@@ -449,8 +474,8 @@ checked.
    | Setting | Why |
    |---|---|
    | `PERF=block` | on Rocky Linux 10 the only other way we know to stop login users is to confine them with SELinux, which takes away more and leaves a way through podman |
-   | `MODULE=block` | containers rarely need to load a module; buys time against bugs not known yet |
-   | `NETFILTER=block`, `TC=block` | the only measure we know for 161715 and 157833 with few side effects. Needed most where a web application runs directly on the host, because `USERNS` and `MODULE` do not cover it |
+   | `MODULE=blockall` | containers and users rarely need to load a module; buys time against bugs not known yet |
+   | `NETFILTER=block`, `TC=block` | the only measure we know for 161715 and 157833 with few side effects. Needed most where a web application runs directly on the host |
    | `USERNS=watch` | side effects are not fully known. Consider `block` where a container that is not trusted was given `/dev/net/tun` |
 
 ## If you use podman
@@ -574,6 +599,9 @@ To update, with the tag of the version you want:
 git fetch --tags origin && git checkout v0.2.0 && make clean install
 ```
 
+**To go back to v0.2.0 or older, run `make off` first**: they do not know of the programs that
+newer versions leave in the kernel, and those would go on refusing until a reboot.
+
 The settings are kept, and new targets start on `watch`. Coming from v0.2.0 or older,
 nothing is refused for the few seconds of the restart. If the binary
 was built elsewhere, leave out `clean`, which would delete it: copy the new
@@ -586,6 +614,8 @@ built on Rocky Linux 10.
 
 ## Limits
 
+- What it cannot do on this kernel it leaves out, and says so in `make status`, in the log
+  and by mail. Look there after an update of the kernel.
 - While the service is stopped, the programs go on refusing, but nothing is logged or
   mailed. With `MAILTO` set, a mail is sent when it cannot start. `make off` really
   turns it off, within about a second.

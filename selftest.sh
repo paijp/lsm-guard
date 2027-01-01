@@ -50,6 +50,7 @@ user unshare -Ur true 2>/dev/null && NS=1 || { NS=; echo "no user namespaces for
 own() { [ "$NS" ] || return 77; runuser -u nobody -- unshare -Urn "$@"; }	# in namespaces of its own
 pown() { [ "$NS" ] || return 77; runuser -u nobody -- unshare -Urnpf "$@"; }	# and in a PID namespace
 outside() { [ "$NS" ] || return 77; user python3 /run/lsm-guard-outside.py "$@"; }
+users() { [ "$NS" ] || return 77; "$@"; }		# as root, who needs the namespace of a user
 unshare -U true 2>/dev/null && RNS=1 || RNS=
 rns() { [ "$RNS" ] || return 77; "$@"; }
 check "perf, host root" allowed $PERF
@@ -151,8 +152,8 @@ if [ -d /sys/module/tun ]; then
 	fi
 fi
 unlink /run/lsm-guard-outside.py
-check "enter a user namespace" allowed rns $MORE enter
-check "enter one from a chroot" "$(want chroot host)" rns $MORE enter-chroot
+check "enter a user namespace" allowed users $MORE enter
+check "enter one from a chroot" "$(want chroot host)" users $MORE enter-chroot
 unlink /run/lsm-guard-more.py
 # An address family nobody has: socket() asks for net-pf-27 and fails either
 # way, so look at the log instead of the result.

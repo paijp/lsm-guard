@@ -63,8 +63,9 @@ install:
 set:
 	@for kv in $(foreach k,PERF USERNS MODULE NETFILTER TC PIN SOCKOPT MPTCP IPSEC IPV6 GRO CHROOT TUN ULP PACKET SYSCTL,$(if $($(k)),$(k)=$($(k)))); do \
 	  case $$kv in *=off|*=watch|*=block|*=blockall|*=blockcontainer|*=blockhost) ;; *) echo "bad mode: $$kv"; exit 1 ;; esac; done; \
-	$(if $(PINMAX),[ "$(PINMAX)" -ge 1 ] && [ "$(PINMAX)" -le 500000 ] || { echo "PINMAX: 1 to 500000"; exit 1; };) \
-	$(if $(TUNMAX),[ "$(TUNMAX)" -eq 0 ] || { [ "$(TUNMAX)" -ge 1514 ] && [ "$(TUNMAX)" -le 1000000 ]; } || { echo "TUNMAX: 0, or 1514 to 1000000"; exit 1; };) \
+	p='$(PINMAX)'; t='$(TUNMAX)'; \
+	[ -z "$$p" ] || { [ "$$p" -ge 1 ] && [ "$$p" -le 500000 ]; } 2>/dev/null || { echo "PINMAX must be 1 to 500000"; exit 1; }; \
+	[ -z "$$t" ] || [ "$$t" = 0 ] || { [ "$$t" -ge 1514 ] && [ "$$t" -le 1000000 ]; } 2>/dev/null || { echo "TUNMAX must be 0 or 1514 to 1000000"; exit 1; }; \
 	for kv in $(foreach k,PERF USERNS MODULE NETFILTER TC PIN SOCKOPT MPTCP IPSEC IPV6 GRO CHROOT TUN ULP PACKET SYSCTL,$(if $($(k)),$(k)=$($(k)))); do \
 	  sed -i "/^$${kv%%=*}=/d" $(CONF); echo "$$kv" >> $(CONF); done
 	@$(if $(PINMAX),sed -i '/^PINMAX=/d' $(CONF); echo 'PINMAX=$(PINMAX)' >> $(CONF))
