@@ -10,9 +10,9 @@ OnFailure=lsm-guard-down.service
 
 [Service]
 Environment=PERF=watch USERNS=watch MODULE=watch NETFILTER=watch TC=watch PIN=watch PINMAX=100000
-Environment=SOCKOPT=watch MPTCP=watch IPSEC=watch IPV6=watch GRO=watch CHROOT=watch
+Environment=SOCKOPT=watch MPTCP=watch IPSEC=watch IPV6=watch GRO=watch CHROOT=watch TUN=watch
 EnvironmentFile=-/etc/lsm-guard.conf
-ExecStart=/usr/local/lib/lsm-guard/lsm-guard perf=${PERF} userns=${USERNS} module=${MODULE} netfilter=${NETFILTER} tc=${TC} pin=${PIN} pinmax=${PINMAX} sockopt=${SOCKOPT} mptcp=${MPTCP} ipsec=${IPSEC} ipv6=${IPV6} gro=${GRO} chroot=${CHROOT}
+ExecStart=/usr/local/lib/lsm-guard/lsm-guard perf=${PERF} userns=${USERNS} module=${MODULE} netfilter=${NETFILTER} tc=${TC} pin=${PIN} pinmax=${PINMAX} sockopt=${SOCKOPT} mptcp=${MPTCP} ipsec=${IPSEC} ipv6=${IPV6} gro=${GRO} chroot=${CHROOT} tun=${TUN}
 # "active" only once the programs are attached (the loader creates the file).
 ExecStartPost=/bin/sh -c 'for i in $(seq 60); do [ -e /run/lsm-guard.ready ] && exit 0; sleep 0.5; done; exit 1'
 # The programs stay in the kernel after this (see "make off").

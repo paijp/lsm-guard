@@ -27,7 +27,7 @@
 #define NOTIFY "/usr/local/lib/lsm-guard/notify"
 
 static const char *const targets[T_MAX] = { "perf", "userns", "module", "netfilter", "tc", "pin",
-	"sockopt", "mptcp", "ipsec", "ipv6", "gro", "chroot" };
+	"sockopt", "mptcp", "ipsec", "ipv6", "gro", "chroot", "tun" };
 static const char *const modes[] = { "off", "watch", "block" };
 static volatile sig_atomic_t stop;
 static unsigned long long pinmax = 100000;
@@ -84,6 +84,8 @@ static int on_event(void *ctx, void *data, size_t len)
 	       e.uid, e.pid, clean(e.comm, sizeof(e.comm)));
 	if (e.target == T_MODULE)
 		printf(" module=%s", clean(e.arg, sizeof(e.arg)));
+	if (e.target == T_TUN)
+		printf(" request=%u", e.msg);
 	if (e.target == T_TC)
 		printf(" msg=%u", e.msg);
 	if (e.target == T_SOCKOPT)
@@ -263,6 +265,8 @@ int main(int argc, char **argv)
 	USE(on_ethtool_nl, T_GRO);
 	USE(on_tun, T_GRO);
 	USE(on_enter, T_CHROOT);
+	USE(on_tunset, T_TUN);
+	USE(on_tunset32, T_TUN);
 	for (i = 0; i < T_MAX; i++)
 		skel->rodata->mode[i] = mode[i];
 	err = lsm_guard_bpf__load(skel);

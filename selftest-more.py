@@ -31,13 +31,16 @@ def ethtool():
     ask = ctypes.create_string_buffer(struct.pack("I", 0x2b), 256)           # is GRO on?
     fcntl.ioctl(socket.socket(), 0x8946, struct.pack("16sP8x", b"lo", ctypes.addressof(ask)))
 
-def tun(flags):
+def tun(flags, request=None, value=0):
     try:
         f = os.open("/dev/net/tun", os.O_RDWR)
     except OSError:
         sys.exit(77)
     fcntl.ioctl(f, 0x400454CA, struct.pack("16sH22x", b"lsmg%d", 0x1001 | flags))
-    os.write(f, b"\x45" + bytes(19))
+    if request:
+        fcntl.ioctl(f, request, value)
+    else:
+        os.write(f, b"\x45" + bytes(19))
 
 def check(r):
     if r:
@@ -82,6 +85,8 @@ what = {
     "ethtool-netlink": lambda: netlink(16, genl_id(b"ethtool"), struct.pack("BBH", 1, 1, 0)),
     "tun": lambda: tun(0),
     "tun-napi": lambda: tun(0x10),
+    "tun-link": lambda: tun(0, 0x400454CD, 1),                 # the type of Ethernet
+    "tun-header": lambda: tun(0x4000, 0x400454D8, struct.pack("i", 12)),
     "enter": lambda: enter(False),
     "enter-chroot": lambda: enter(True),
 }[sys.argv[1]]

@@ -5,7 +5,7 @@ set -u
 cd "$(dirname "$0")" || exit 1
 [ -e /run/lsm-guard.ready ] || { echo "lsm-guard is not running"; exit 1; }
 m() { tr '\0' '\n' <"/proc/$(systemctl show -p MainPID --value lsm-guard)/cmdline" | sed -n "s/^$1=//p"; }
-for t in perf userns module netfilter tc sockopt mptcp ipsec ipv6 gro chroot; do
+for t in perf userns module netfilter tc sockopt mptcp ipsec ipv6 gro chroot tun; do
 	case $(m $t) in off|watch|block) ;; *) echo "cannot read the mode of $t"; exit 1 ;; esac
 done
 bad=0
@@ -85,6 +85,10 @@ for t in ethtool ethtool-netlink; do check "$t, user in a namespace" "$(want gro
 if [ -d /sys/module/tun ]; then
 	check "tun, user in a namespace" allowed own $MORE tun
 	check "tun-napi, user in a namespace" "$(want gro)" own $MORE tun-napi
+	for t in tun-link tun-header; do
+		check "$t, host root" allowed $MORE $t
+		check "$t, user in a namespace" "$(want tun)" own $MORE $t
+	done
 else
 	echo "skip tun: not loaded"
 fi

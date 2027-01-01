@@ -12,7 +12,8 @@ exploit has been run against lsm-guard.
 ## Changes
 
 - **Not released** (prototype, tried on one test server with Rocky Linux 10.3)
-  - New targets `PIN`, `SOCKOPT`, `MPTCP`, `IPSEC`, `IPV6`, `GRO` and `CHROOT`.
+  - New targets `PIN`, `SOCKOPT`, `MPTCP`, `IPSEC`, `IPV6`, `GRO`,
+    `CHROOT` and `TUN`.
   - `MODULE` covers users on the host too, no longer only containers.
   - The programs stay in the kernel when the service stops or restarts. To allow
     everything again: `make off`.
@@ -52,6 +53,7 @@ targets. v0.1.0 does not have `netfilter=` and `tc=` there.
 | `ipsec` (prototype) | IPsec (xfrm) settings | everyone except root on the host |
 | `ipv6` (prototype) | IPv6 sockets and routes | whoever is in a user namespace of its own |
 | `gro` (prototype) | `ethtool`, and sending through `tun` in NAPI mode | whoever is in a user namespace of its own |
+| `tun` (prototype) | changing the link type of a `tun` device (`TUNSETLINK`) or the size of its packet header (`TUNSETVNETHDRSZ`) | whoever is in a user namespace of its own |
 | `chroot` (prototype) | entering a user namespace from a chroot | everyone without `CAP_SYS_CHROOT` |
 
 "Container" means a process in a PID namespace of its own. Root on the host that enters
@@ -96,10 +98,15 @@ lsm-guard.** No exploit was run; that an operation is refused was tested.
 | `module` | CVE-2026-143217 (ipvlan), 143534 (sctp), if the module is not loaded yet |
 | `mptcp` | CVE-2026-146163, 143148 |
 | `chroot` | CVE-2026-146170 |
+| `tun` | CVE-2026-143197, 143731, 157536, 157725 (link type), 52940 (header) |
+| `gro` | CVE-2026-143711 (tun) |
 
 - **Rootless podman needs tun loaded before lsm-guard starts**, with `MODULE=block` or
   `GRO=block`: put `tun` in a file in `/etc/modules-load.d`. Otherwise its default
   network fails. Its containers have no IPv6 with `IPV6=block`.
+- If no virtual machines are used, also keep `vhost_net` from being loaded, with
+  `install vhost_net /bin/false` in a file in `/etc/modprobe.d`: CVE-2026-46321, 46322,
+  139091, 143734 and 157716 need it together with tun.
 - `podman build` needs `--network=pasta`, `host` or `none` with `NETFILTER=block`. Do not
   use `--isolation=chroot`: lsm-guard does not see a container there.
 - A container that was given `CAP_NET_ADMIN` by rootful podman is not in a user namespace

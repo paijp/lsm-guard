@@ -13,6 +13,7 @@
 //   ipsec   IPsec (xfrm) settings, by anyone but root on the host
 //   ipv6    IPv6 sockets and routes, inside a user namespace of one's own
 //   gro     what turns on receive offload (GRO), inside a user namespace of one's own
+//   tun     two rare settings of tun, inside a user namespace of one's own
 //   chroot  entering a user namespace while in a chroot
 //   pin     pinning pages of memory (direct I/O and the like) while too many are
 //           pinned already; block kills the program
@@ -399,6 +400,20 @@ int BPF_PROG(on_tun, struct file *file, int mask)
 		return 0;
 	return hit(T_GRO, in_container(), 0, 0);
 }
+
+/* Changing the link type of a tun device, and the size of the header before each packet.
+ * The number of the request is enough, its argument is not looked at. */
+static __always_inline int tun_setting(unsigned int cmd)
+{
+	if ((cmd != 0x400454cd && cmd != 0x400454d8) || !own_userns())
+		return 0;	/* not TUNSETLINK, TUNSETVNETHDRSZ */
+	return hit(T_TUN, in_container(), 0, cmd & 0xff);
+}
+
+SEC("lsm/file_ioctl")
+int BPF_PROG(on_tunset, struct file *file, unsigned int cmd) { return tun_setting(cmd); }
+SEC("lsm/file_ioctl_compat")
+int BPF_PROG(on_tunset32, struct file *file, unsigned int cmd) { return tun_setting(cmd); }
 
 /* Is the root directory of this task another one than that of its mount namespace?
  * Goes up from it as /proc/PID/root does (__prepend_path() in fs/d_path.c), from mount
