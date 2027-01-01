@@ -14,7 +14,7 @@
 //   ipsec   IPsec (xfrm) settings, by anyone but root on the host
 //   ipv6    IPv6 sockets (in a container only raw ones) and IPv6 routes, inside a user namespace of one's own
 //   sysctl  writing a few settings in /proc/sys, by anyone but root on the host
-//   packet  packet sockets (AF_PACKET, AF_XDP), inside a user namespace of one's own
+//   packet  packet sockets (AF_PACKET, AF_XDP) and raw IPv4 sockets, inside a user namespace of one's own
 //   gro     what turns on receive offload (GRO), inside a user namespace of one's own
 //   tun     two rare settings of tun, inside a user namespace of one's own
 //   chroot  entering a user namespace while in a chroot
@@ -376,7 +376,8 @@ int BPF_PROG(on_sysctl, struct file *file)
 SEC("lsm/socket_create")
 int BPF_PROG(on_packet, int family, int type, int protocol, int kern)
 {
-	if (kern || (family != 17 && family != 44) || !own_userns())	/* AF_PACKET, AF_XDP */
+	/* AF_PACKET, AF_XDP; AF_INET with SOCK_RAW (IPv6 is with the target ipv6) */
+	if (kern || (family != 17 && family != 44 && !(family == 2 && type == 3)) || !own_userns())
 		return 0;
 	return hit(T_PACKET, in_container(), 0, 0);
 }

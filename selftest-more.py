@@ -82,6 +82,7 @@ what = {
     "sysctl-frag": lambda: rewrite("/proc/sys/net/ipv4/ipfrag_high_thresh"),
     "sysctl-ehash": lambda: rewrite("/proc/sys/net/ipv4/tcp_child_ehash_entries"),
     "sysctl-other": lambda: rewrite("/proc/sys/net/ipv4/ping_group_range"),
+    "raw4": lambda: socket.socket(socket.AF_INET, socket.SOCK_RAW, 1),
     "xdp": lambda: socket.socket(44, socket.SOCK_RAW, 0),
     "packet": lambda: socket.socket(17, socket.SOCK_RAW, 0),
     "zerocopy-receive": lambda: socket.socket().getsockopt(6, 35, 64),

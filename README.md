@@ -56,7 +56,7 @@ targets. v0.1.0 does not have `netfilter=` and `tc=` there.
 | `mptcp` (prototype) | opening an MPTCP socket | everyone except root on the host |
 | `ipsec` (prototype) | IPsec (xfrm) settings | everyone except root on the host |
 | `ipv6` (prototype) | IPv6 sockets (in a container only raw ones), and changing IPv6 routes | whoever is in a user namespace of its own |
-| `packet` (prototype) | packet sockets (`AF_PACKET`, `AF_XDP`), as `tcpdump` and DHCP clients use them | whoever is in a user namespace of its own |
+| `packet` (prototype) | packet sockets (`AF_PACKET`, `AF_XDP`), as `tcpdump` and DHCP clients use them, and raw IPv4 sockets | whoever is in a user namespace of its own |
 | `sysctl` (prototype) | writing `ipfrag_high_thresh`, `ip6frag_high_thresh`, `nf_conntrack_frag6_high_thresh`, `tcp_child_ehash_entries` and `tcp_migrate_req` in `/proc/sys/net` | everyone except root on the host |
 | `gro` (prototype) | `ethtool`, and sending through `tun` in NAPI mode | whoever is in a user namespace of its own |
 | `tun` (prototype) | changing the link type of a `tun` device (`TUNSETLINK`) or the size of its packet header (`TUNSETVNETHDRSZ`); with `TUNMAX`, writing packets larger than that | whoever is in a user namespace of its own |
@@ -103,7 +103,7 @@ lsm-guard.** No exploit was run; that an operation is refused was tested.
 | `gro`, `module` | CVE-2026-161656, 143201, 143136, 143137: only from inside a namespace. Against packets from outside, turn GRO off on the network card |
 | `module` | CVE-2026-143217 (ipvlan), 143534 (sctp), if the module is not loaded yet |
 | `module`, `ipsec`, `ipv6` | CVE-2026-143522 (many tunnels inside each other), if no tunnel module is loaded |
-| `packet` | CVE-2026-99835, 139219 (the way described in its text; there may be others) |
+| `packet` | CVE-2026-99835, 139219 (together with `net.ipv4.udp_mem`, see below) |
 | `sysctl` | CVE-2026-99709, 143292; also 143203, which needs `tcp_migrate_req` or a filter |
 | `mptcp` | CVE-2026-146163, 143148 |
 | `chroot` | CVE-2026-146170 |
@@ -142,6 +142,7 @@ they help follows from what the attacks need.
 | File | Contents | For |
 |---|---|---|
 | `/etc/sysctl.d/90-kernel-surface.conf` | `net.ipv4.tcp_rmem = 4096 131072 1048576` | CVE-2026-143240: makes it about 11 times harder, does not stop it. A single far away sender gets slower |
+| | `net.ipv4.udp_mem = 8192 16384 32768` | CVE-2026-139219: one packet must not reach 65537 sockets at once. Each UDP socket with an unread packet counts as a page of 4 KB at least, so the last number, in pages, must stay well below 65536 |
 | | `kernel.panic = 10` | with `kernel.panic_on_oops = 1`, the default there, the machine reboots after a crash instead of standing still |
 | | `net.mptcp.enabled = 0` | CVE-2026-146163, 143148. The default already; only for the first network namespace |
 | `/etc/systemd/system.conf.d/memlock.conf` and `user.conf.d/` | `[Manager]`<br>`DefaultLimitMEMLOCK=0` | CVE-2026-143210, and memory registered for `AF_XDP` |
