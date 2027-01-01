@@ -40,5 +40,9 @@ hours, and nobody but the author has reviewed them.
 
 Unfixed in RHEL 10 on 2027-01-01 and not covered by any target, judged from the
 descriptions only: CVE-2026-139219 and 99835 (packet sockets), 99709 (reassembly of
-fragments), 143292 (TCP and the end of a network namespace). Not depending on a
-namespace: 80778 (futex), 139706 and 146346 (keys). Many others have not been looked at.
+fragments), 143292 (TCP and the end of a network namespace). CVE-2026-146346 (keys) does
+not depend on a namespace, but it needs a process without a session keyring, and we found
+none that a user can start. Many others have not been looked at.
+
+"Unfixed" means: neither an advisory nor an entry in the changelog of the kernel. Red
+Hat's CVE pages alone are not enough, they can lag behind by months.
