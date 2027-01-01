@@ -2,13 +2,14 @@
 LIB  := /usr/local/lib/lsm-guard
 UNIT := /etc/systemd/system
 CONF := /etc/lsm-guard.conf
+LEGACY := /etc/modprobe.d/iptables-legacy-off.conf
 CLANG   ?= clang
 BPFTOOL ?= bpftool
 CFLAGS  ?= -O2 -Wall
 ARCH := $(shell uname -m | sed 's/x86_64/x86/; s/aarch64/arm64/')
 
 .DEFAULT_GOAL := help
-.PHONY: off help deps build install set status log summary mailtest test uninstall clean
+.PHONY: legacy-check legacy-off off help deps build install set status log summary mailtest test uninstall clean
 
 help:
 	@printf "  make install                 build, and start with every target on watch\n"
@@ -21,6 +22,8 @@ help:
 	@printf "  make test                    try each target harmlessly\n"
 	@printf "  make mailtest                send a test mail to MAILTO\n"
 	@printf "  make off                     stop, and allow everything again\n"
+	@printf "  make legacy-check            is the old interface of iptables in use? changes nothing\n"
+	@printf "  make legacy-off              keep its modules from loading, if it is not in use\n"
 	@printf "  make uninstall\n"
 
 deps:
@@ -86,6 +89,24 @@ mailtest:
 
 test:
 	@sh selftest.sh
+
+# The old interface of iptables, which NETFILTER does not see. Without its modules a
+# firewall made with it is gone after a reboot, so fail unless it is clear that there is none.
+legacy-check:
+	@bad=; \
+	for c in iptables ip6tables; do \
+	  command -v $$c >/dev/null || { echo "$$c: not installed"; continue; }; \
+	  v=$$($$c -V 2>&1); echo "$$v"; \
+	  case $$v in *"(nf_tables)"*) ;; *) bad=1 ;; esac; done; \
+	[ -r /proc/modules ] || { echo "cannot read /proc/modules"; bad=1; }; \
+	m=$$(grep -oE '^(ip_tables|ip6_tables|arp_tables|ebtables) ' /proc/modules 2>/dev/null | tr -d '\n'); \
+	[ -z "$$m" ] || { echo "loaded now: $$m"; bad=1; }; \
+	[ -z "$$bad" ] || { echo "ERROR: the old interface of iptables is, or may be, in use here. Nothing was changed."; exit 1; }; \
+	echo "the old interface of iptables is not in use"
+
+legacy-off: legacy-check
+	@for m in ip_tables ip6_tables arp_tables ebtables; do echo "install $$m /bin/false"; done > $(LEGACY)
+	@echo "written: $(LEGACY)  (to undo, delete this file)"
 
 # Stopping the service alone only ends the log and the mail.
 off:
