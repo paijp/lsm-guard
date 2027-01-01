@@ -151,7 +151,7 @@ they help follows from what the attacks need.
 | `/etc/modprobe.d/iptables-legacy-off.conf` | written by `make legacy-off`; to undo, delete the file | `NETFILTER` does not see the old interface of iptables; this keeps its modules from loading. nftables, firewalld, podman and `iptables-nft` do not use them. `make legacy-off` ends with an error and writes nothing if `iptables -V` does not say `nf_tables`, or if the modules are loaded now: the firewall would be gone after a reboot. `make legacy-check` only looks |
 | `/etc/udev/rules.d/90-gro-off.rules` | `ACTION=="add", SUBSYSTEM=="net", KERNEL!="lo", RUN+="/usr/sbin/ethtool -K $name gro off", RUN+="/usr/sbin/ethtool -K $name rx-gro-hw off"` | CVE-2026-161656, 143201, 143136, 143137, 143138, 143579 against packets from outside; `rx-gro-hw` for 98954, where the host of a virtual machine could pass on a malformed one. Where `ethtool -k` shows `[fixed]`, the host of the virtual machine does not let it be turned off. No difference in speed at 100 Mbit/s |
 | kernel command line | `ipv6.disable_ipv6=1` | if IPv6 is not used: no network namespace starts with IPv6 addresses, and with `SYSCTL=block` nobody but root on the host can turn it on. CVE-2026-143202, 157840 and others need IPv6 traffic. **Not `ipv6.disable=1`**, which takes the sockets away too: nginx with `listen [::]` started with the former and fails with the latter. NetworkManager turns IPv6 on again for a connection with `ipv6.method=auto`, whatever this and `sysctl` say: `nmcli con mod NAME ipv6.method disabled`, then look at `ip -6 addr` |
-| kernel command line | `nr_cpus=1` | CVE-2026-146366, 143219, 157637: they need a second CPU. Makes 146167 harder, does not stop it. Only where one CPU is enough |
+| kernel command line | `nr_cpus=1` | CVE-2026-146366, 143219, 157637: they need a second CPU. Makes 146167 harder, does not stop it. Only where one CPU is enough. Set: `grubby --update-kernel=ALL --args=nr_cpus=1`; undo: `grubby --update-kernel=ALL --remove-args=nr_cpus`; then reboot, and look at `nproc`. A machine that has one CPU anyway does not need it |
 
 Two defaults must stay as they are, without a file for them: `kernel.panic_on_warn = 0` (with 1,
 CVE-2026-143347 stops the machine; with 0 it is a line in the log and a failed send on one
@@ -188,6 +188,31 @@ make set PERF=block USERNS=block MODULE=block NETFILTER=block TC=block PIN=block
 
 Such a server stays weaker than one without user namespaces: a bug that is found tomorrow
 may need an entrance that none of the targets covers. Keep nothing secret on it.
+
+### What is left, and accepted
+
+With user namespaces allowed, every target on `block` and all the settings above, these stay
+open until the kernel is fixed. Judged from the descriptions and the source, for 280 CVEs (most of
+them rated important) that were unfixed in RHEL 10 on 2027-01-01. We accept them for our own
+servers; decide for yours. None of them gives an attacker more rights, as far as we can tell.
+
+| CVE | What can happen | Why it is accepted |
+|---|---|---|
+| CVE-2026-146167 | the machine crashes when a network namespace ends at the wrong moment | with one CPU only an interrupt within a few instructions can cause it; `kernel.panic` reboots. **On several CPUs nothing makes it harder** |
+| CVE-2026-143240 | a sender on the network keeps the CPU busy | `tcp_rmem` makes it about 11 times harder; it ends with the attack |
+| CVE-2026-143347 | one line in the log, and a failed send on that connection | `kernel.panic_on_warn` is 0 |
+| CVE-2026-157697 | a container makes copies of files of its image, in its own storage | uses disk only, with storage on ext4, XFS, Btrfs or tmpfs |
+
+More stay open in these cases:
+
+| If the server | CVE |
+|---|---|
+| has more than one CPU in use | CVE-2026-146366, 157637; perhaps 143114 |
+| has about 16 GB of memory or more | CVE-2026-143558, 143559, 161618 |
+| uses tunnels or a VPN | CVE-2026-99636, 143522 |
+| uses IPv6 | CVE-2026-143202, 157840 |
+| cannot turn `rx-gro-hw` off | CVE-2026-98954, if the host of the virtual machine passes on a malformed packet |
+| has `/dev/kvm` | CVE-2026-99082, 99312, 139801, 146231, 146232, 146238; with more than one CPU also 99346 |
 
 ## CVEs it is meant for
 

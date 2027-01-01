@@ -28,7 +28,19 @@ hours, and nobody but the author has reviewed them.
        `PERF`, `NETFILTER` and `TC`;
      - `systemctl stop lsm-guard` no longer allows everything again, `make off` does.
 
+3. **One mistake in the configuration keeps everything from loading**: a bad value such as
+   `PINMAX=abc`, or a hook that this kernel does not have. The old programs stay pinned and
+   hide it until the next reboot; then the server runs without any. Turn off only what is
+   affected, say so loudly, and check values in `make set`.
+4. **Without `bpf` in `/sys/kernel/security/lsm` it says "started" and refuses nothing.** Look
+   at that file at the start.
+
 ## To be checked
+
+- From the review on 2027-01-01, not done yet: `make test` has no tests for `PIN` and `TUNMAX`,
+  and reports failures where `user.max_user_namespaces` is 0; going back to v0.2.0 needs
+  `make off` first; a mail can be lost when the service restarts within 2 seconds; the
+  README still says in places that `MODULE` is for containers only.
 
 - A review by someone else. The part in the kernel has more than doubled.
 - Debian 13, mail on a refusal, and some days of use on `watch`.
