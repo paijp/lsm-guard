@@ -12,10 +12,10 @@ if child == 0:
         os._exit(77)
     for f, t in (("setgroups", "deny"), ("uid_map", f"0 {uid} 1"), ("gid_map", f"0 {gid} 1")):
         open("/proc/self/" + f, "w").write(t)
-    fds = [socket.socket(16, 3, p).detach() for p in (12, 0, 6)] + [socket.socket().detach()]
+    fds = [socket.socket(16, 3, p).detach() for p in (12, 0, 6, 16)] + [socket.socket().detach()]
     try:
         t = os.open("/dev/net/tun", os.O_RDWR)
-        flags = 0x5001 if sys.argv[1] == "tun-vnet" else 0x1001
+        flags = {"tun-vnet": 0x5001, "tun-header": 0x5001, "tun-napi": 0x1011}.get(sys.argv[1], 0x1001)
         fcntl.ioctl(t, 0x400454CA, struct.pack("16sH22x", b"lsmg%d", flags))
         fds.append(t)
     except OSError:
@@ -25,16 +25,27 @@ if child == 0:
     os._exit(0)
 b.close()
 fds = socket.recv_fds(a, 9, 9)[1]
-if len(fds) < 4 or (sys.argv[1].startswith("tun") and len(fds) < 5):
+if len(fds) < 5 or (sys.argv[1].startswith("tun") and len(fds) < 6):
     sys.exit(77)
-nf, rt, xf = (socket.socket(fileno=f) for f in fds[:3])
+nf, rt, xf, gn = (socket.socket(fileno=f) for f in fds[:4])
 
 def ask(s, kind, body):
     s.send(struct.pack("IHHII", 16 + len(body), kind, 5, 1, 0) + body)
 
+def ethtool_id():
+    s = socket.socket(16, 3, 16)
+    b = struct.pack("BBHHH", 3, 1, 0, 12, 2) + b"ethtool\0"
+    ask(s, 16, b)
+    d = s.recv(8192)[20:]
+    while d:
+        n, t = struct.unpack("HH", d[:4])
+        if t == 1:
+            return struct.unpack("H", d[4:6])[0]
+        d = d[(n + 3) & ~3:]
+
 def ethtool():
     v = ctypes.create_string_buffer(struct.pack("I", 0x2b), 64)
-    fcntl.ioctl(fds[3], 0x8946, struct.pack("16sP8x", b"lo", ctypes.addressof(v)))
+    fcntl.ioctl(fds[4], 0x8946, struct.pack("16sP8x", b"lo", ctypes.addressof(v)))
 
 try:
     {"netfilter": lambda: ask(nf, 10 << 8 | 16, bytes(4)),
@@ -42,9 +53,12 @@ try:
      "ipsec": lambda: ask(xf, 0x1d, bytes(4)),
      "route6": lambda: ask(rt, 25, struct.pack("BBBBBBBBI", 10, 64, 0, 0, 254, 3, 0, 1, 0)),
      "ethtool": ethtool,
-     "tun-write": lambda: os.write(fds[4], b"\x45" + bytes(19)),
-     "tun-vnet": lambda: os.write(fds[4], bytes(10) + b"\x45" + bytes(19)),
-     "tun-link": lambda: fcntl.ioctl(fds[4], 0x400454CD, 1)}[sys.argv[1]]()
+     "ethtool-netlink": lambda: ask(gn, ethtool_id(), struct.pack("BBH", 1, 1, 0)),
+     "tun-write": lambda: os.write(fds[5], b"\x45" + bytes(19)),
+     "tun-napi": lambda: os.write(fds[5], b"\x45" + bytes(19)),
+     "tun-header": lambda: fcntl.ioctl(fds[5], 0x400454D8, struct.pack("i", 12)),
+     "tun-vnet": lambda: os.write(fds[5], bytes(10) + b"\x45" + bytes(19)),
+     "tun-link": lambda: fcntl.ioctl(fds[5], 0x400454CD, 1)}[sys.argv[1]]()
 except OSError as e:
     sys.exit(13 if e.errno == 1 else 0)
 finally:

@@ -269,6 +269,8 @@ static __always_inline int bad_option(int level, int opt, int protocol)
 	/* IP_IPSEC_POLICY, IP_XFRM_POLICY, and the same for IPv6 */
 	if ((level == 0 && (opt == 16 || opt == 17)) || (level == 41 && (opt == 34 || opt == 35)))
 		return 1;
+	if (level == 41 && opt == 27)	/* IPV6_JOIN_ANYCAST adds a route */
+		return 1;
 	/* IPPROTO_IP, IPPROTO_IPV6: multicast routing, MRT_BASE and up */
 	return (level == 0 || level == 41) && opt >= 200 && opt <= 212;
 }

@@ -34,6 +34,7 @@ install -m 644 selftest-more.py /run/lsm-guard-more.py || exit 1
 MORE="python3 /run/lsm-guard-more.py"
 user() { runuser -u nobody -- "$@"; }
 own() { runuser -u nobody -- unshare -Urn "$@"; }	# in namespaces of its own
+pown() { runuser -u nobody -- unshare -Urnpf "$@"; }	# and in a PID namespace
 check "perf, host root" allowed $PERF
 # Debian refuses this by itself when perf_event_paranoid is 3 or more; then
 # only "block" says anything about lsm-guard, and not even that for sure.
@@ -81,6 +82,10 @@ check "sysctl-other, user in a namespace" allowed own $MORE sysctl-other
 check "reuseport-tcp, host user" allowed user $MORE reuseport-tcp
 check "multicast, host root" allowed unshare -n $MORE multicast
 check "multicast, user in a namespace" "$(want sockopt)" own $MORE multicast
+check "route6-ioctl, host root" allowed unshare -n $MORE route6-ioctl
+check "route6-ioctl, user in namespaces" "$(want ipv6)" pown $MORE route6-ioctl
+check "anycast, host root" allowed unshare -n $MORE anycast
+check "anycast, user in namespaces" "$(want sockopt)" pown $MORE anycast
 check "mptcp, host root" allowed unshare -n $MORE mptcp
 check "mptcp, user in a namespace" "$(want mptcp)" own $MORE mptcp
 check "mptcp-endpoint, host root" allowed unshare -n $MORE mptcp-endpoint
@@ -112,12 +117,13 @@ else
 fi
 install -m 644 selftest-outside.py /run/lsm-guard-outside.py || exit 1
 OUT="python3 /run/lsm-guard-outside.py"
-for t in netfilter:netfilter tc:tc ipsec:ipsec route6:ipv6 ethtool:gro; do
+for t in netfilter:netfilter tc:tc ipsec:ipsec route6:ipv6 ethtool:gro ethtool-netlink:gro; do
 	check "${t%:*}, owner from outside" "$(want ${t#*:})" user $OUT ${t%:*}
 done
 if [ -d /sys/module/tun ]; then
 	check "tun-write, owner from outside" allowed user $OUT tun-write
-	for t in tun-vnet tun-link; do check "$t, owner from outside" "$(want tun)" user $OUT $t; done
+	check "tun-napi, owner from outside" "$(want gro)" user $OUT tun-napi
+	for t in tun-vnet tun-link tun-header; do check "$t, owner from outside" "$(want tun)" user $OUT $t; done
 fi
 unlink /run/lsm-guard-outside.py
 check "enter a user namespace" allowed $MORE enter
