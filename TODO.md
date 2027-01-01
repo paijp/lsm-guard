@@ -71,9 +71,13 @@ descriptions and the source. Left to look at, in this order:
     do that. Nothing closes it; on several CPUs nothing makes it harder either.
   - CVE-2026-143240: `tcp_rmem` shortens the work for each packet, but does not limit how
     often it is done.
-- To judge again, after targets were changed to look at the namespace of what is used:
-  CVE-2026-52940, 80840, 98954, 99805, 143136, 143138, 143149, 143201, 143348, 143579,
-  143711, 143731, 146101, 157467.
+- Judged again, after targets were changed to look at the namespace of what is used. All
+  14 are cut, and `make test` tries the operations from outside too:
+  - `TUN`: CVE-2026-52940, 98954, 143731, and with `TUNMAX` 99805
+  - `GRO`: CVE-2026-143136, 143138, 143201, 143579, 143711
+  - `IPV6`: CVE-2026-80840, 143348, 157467 (with `SOCKOPT`, for anycast addresses)
+  - `NETFILTER`: CVE-2026-146101 (if `ip_tables` is not loaded), 143149 (with `IPV6`
+    and `SYSCTL`)
 - **Last: where two defences cover the same CVE, is one of them superfluous?** For example
   because it only makes things harder while the other closes it. For each pair: what does
   each cut, which CVEs depend on it alone, what are its side effects, and what remains if
