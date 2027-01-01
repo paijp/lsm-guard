@@ -117,6 +117,10 @@ lsm-guard.** No exploit was run; that an operation is refused was tested.
   139091, 143734 and 157716 need it together with tun.
 - `podman build` needs `--network=pasta`, `host` or `none` with `NETFILTER=block`. Do not
   use `--isolation=chroot`: lsm-guard does not see a container there.
+- With `SYSCTL=block`, a container started with `--sysctl` for one of the settings in the
+  table fails to start, also with rootful podman.
+- `packet`, like `ipv6` and `gro`, does not apply to a rootful container that was given
+  `CAP_NET_RAW`.
 - A container that was given `CAP_NET_ADMIN` by rootful podman is not in a user namespace
   of its own, so `ipv6` and `gro` do not apply to it.
 - `chroot` closes only this one way out. A chroot does not hold against programs of the
