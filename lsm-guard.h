@@ -4,7 +4,7 @@
 #define LSM_GUARD_H
 
 enum { T_PERF, T_USERNS, T_MODULE, T_NETFILTER, T_TC, T_PIN, T_SOCKOPT, T_MPTCP,
-       T_IPSEC, T_IPV6, T_GRO, T_CHROOT, T_TUN, T_ULP, T_PACKET, T_MAX };
+       T_IPSEC, T_IPV6, T_GRO, T_CHROOT, T_TUN, T_ULP, T_PACKET, T_SYSCTL, T_MAX };
 enum { M_OFF, M_WATCH, M_BLOCK };
 
 struct lg_event {

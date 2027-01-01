@@ -15,7 +15,8 @@ exploit has been run against lsm-guard.
   CVE-2026-80848. It is also on a branch of its own, without the prototypes below.
 - **Not released** (prototype, tried on one test server with Rocky Linux 10.3)
   - New targets `PIN`, `SOCKOPT`, `MPTCP`, `IPSEC`, `IPV6`, `GRO`,
-    `CHROOT`, `TUN` and `PACKET`.
+    `CHROOT`, `TUN`, `PACKET` and
+    `SYSCTL`.
   - `MODULE` covers users on the host too, no longer only containers.
   - The programs stay in the kernel when the service stops or restarts. To allow
     everything again: `make off`.
@@ -56,6 +57,7 @@ targets. v0.1.0 does not have `netfilter=` and `tc=` there.
 | `ipsec` (prototype) | IPsec (xfrm) settings | everyone except root on the host |
 | `ipv6` (prototype) | IPv6 sockets and routes | whoever is in a user namespace of its own |
 | `packet` (prototype) | packet sockets (`AF_PACKET`), as `tcpdump` and DHCP clients use them | whoever is in a user namespace of its own |
+| `sysctl` (prototype) | writing `ipfrag_high_thresh`, `ip6frag_high_thresh`, `nf_conntrack_frag6_high_thresh`, `tcp_child_ehash_entries` and `tcp_migrate_req` in `/proc/sys/net` | everyone except root on the host |
 | `gro` (prototype) | `ethtool`, and sending through `tun` in NAPI mode | whoever is in a user namespace of its own |
 | `tun` (prototype) | changing the link type of a `tun` device (`TUNSETLINK`) or the size of its packet header (`TUNSETVNETHDRSZ`) | whoever is in a user namespace of its own |
 | `chroot` (prototype) | entering a user namespace from a chroot | everyone without `CAP_SYS_CHROOT` |
@@ -101,6 +103,7 @@ lsm-guard.** No exploit was run; that an operation is refused was tested.
 | `gro`, `module` | CVE-2026-161656, 143201, 143136, 143137: only from inside a namespace. Against packets from outside, turn GRO off on the network card |
 | `module` | CVE-2026-143217 (ipvlan), 143534 (sctp), if the module is not loaded yet |
 | `packet` | CVE-2026-99835, 139219 (the way described in its text; there may be others) |
+| `sysctl` | CVE-2026-99709, 143292; also 143203, which needs `tcp_migrate_req` or a filter |
 | `mptcp` | CVE-2026-146163, 143148 |
 | `chroot` | CVE-2026-146170 |
 | `tun` | CVE-2026-143197, 143731, 157536, 157725 (link type), 52940 (header) |

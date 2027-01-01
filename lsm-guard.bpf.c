@@ -13,6 +13,7 @@
 //   mptcp   opening an MPTCP socket, by anyone but root on the host
 //   ipsec   IPsec (xfrm) settings, by anyone but root on the host
 //   ipv6    IPv6 sockets and routes, inside a user namespace of one's own
+//   sysctl  writing a few settings in /proc/sys, by anyone but root on the host
 //   packet  packet sockets (AF_PACKET), inside a user namespace of one's own
 //   gro     what turns on receive offload (GRO), inside a user namespace of one's own
 //   tun     two rare settings of tun, inside a user namespace of one's own
@@ -306,6 +307,34 @@ int BPF_PROG(on_ipv6, int family, int type, int protocol, int kern)
 	if (kern || family != 10 || !own_userns())	/* AF_INET6 */
 		return 0;
 	return hit(T_IPV6, in_container(), 0, 0) ? -97 : 0;	/* EAFNOSUPPORT */
+}
+
+/* Settings that root in a network namespace of its own may change, and that some bugs
+ * need: the memory for fragments, a TCP table of its own, moving requests between
+ * listeners. Opening the file for writing is refused, not the value. */
+static __always_inline int bad_sysctl(const char *n)
+{
+	return !bpf_strncmp(n, 32, "ipfrag_high_thresh") ||
+	       !bpf_strncmp(n, 32, "ip6frag_high_thresh") ||
+	       !bpf_strncmp(n, 32, "nf_conntrack_frag6_high_thresh") ||
+	       !bpf_strncmp(n, 32, "tcp_child_ehash_entries") ||
+	       !bpf_strncmp(n, 32, "tcp_migrate_req");
+}
+
+SEC("lsm/file_open")
+int BPF_PROG(on_sysctl, struct file *file)
+{
+	char name[32] = {};
+	int c;
+
+	/* FMODE_WRITE, PROC_SUPER_MAGIC */
+	if (!(file->f_mode & 2) || BPF_CORE_READ(file, f_inode, i_sb, s_magic) != 0x9fa0)
+		return 0;
+	bpf_probe_read_kernel_str(name, sizeof(name), BPF_CORE_READ(file, f_path.dentry, d_name.name));
+	if (!bad_sysctl(name))
+		return 0;
+	c = in_container();
+	return host_root(c) ? 0 : hit(T_SYSCTL, c, name, 0);
 }
 
 /* Elsewhere the kernel asks for CAP_NET_RAW itself. */

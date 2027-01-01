@@ -5,7 +5,7 @@ set -u
 cd "$(dirname "$0")" || exit 1
 [ -e /run/lsm-guard.ready ] || { echo "lsm-guard is not running"; exit 1; }
 m() { tr '\0' '\n' <"/proc/$(systemctl show -p MainPID --value lsm-guard)/cmdline" | sed -n "s/^$1=//p"; }
-for t in perf userns module netfilter tc sockopt mptcp ipsec ipv6 gro chroot tun ulp packet; do
+for t in perf userns module netfilter tc sockopt mptcp ipsec ipv6 gro chroot tun ulp packet sysctl; do
 	case $(m $t) in off|watch|block) ;; *) echo "cannot read the mode of $t"; exit 1 ;; esac
 done
 bad=0
@@ -69,6 +69,11 @@ check "ulp, host user" "$(want ulp)" user $MORE ulp
 check "ulp, container root" "$(want ulp)" ct $MORE ulp
 check "packet, host root" allowed $MORE packet
 check "packet, user in a namespace" "$(want packet)" own $MORE packet
+for t in sysctl-frag sysctl-ehash; do
+	check "$t, host root" allowed $MORE $t
+	check "$t, user in a namespace" "$(want sysctl)" own $MORE $t
+done
+check "sysctl-other, user in a namespace" allowed own $MORE sysctl-other
 check "reuseport-tcp, host user" allowed user $MORE reuseport-tcp
 check "multicast, host root" allowed unshare -n $MORE multicast
 check "multicast, user in a namespace" "$(want sockopt)" own $MORE multicast

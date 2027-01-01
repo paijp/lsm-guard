@@ -42,6 +42,10 @@ def tun(flags, request=None, value=0):
     else:
         os.write(f, b"\x45" + bytes(19))
 
+def rewrite(path):
+    old = open(path).read()
+    open(path, "w").write(old)
+
 def ulp():
     a = socket.create_server(("127.0.0.1", 0))
     socket.create_connection(a.getsockname()).setsockopt(6, 31, b"lsm-guard-test")   # does not exist
@@ -74,6 +78,10 @@ R = struct.pack("BBBBBBBBI", 10, 64, 0, 0, 254, 3, 0, 1, 0)   # a route without 
 what = {
     "userns": lambda: check(libc.unshare(NEWUSER)),
     "ulp": ulp,
+    # written back as it was
+    "sysctl-frag": lambda: rewrite("/proc/sys/net/ipv4/ipfrag_high_thresh"),
+    "sysctl-ehash": lambda: rewrite("/proc/sys/net/ipv4/tcp_child_ehash_entries"),
+    "sysctl-other": lambda: rewrite("/proc/sys/net/ipv4/ping_group_range"),
     "packet": lambda: socket.socket(17, socket.SOCK_RAW, 0),
     "zerocopy": lambda: option(1, 60),
     "cnx-advice": lambda: option(1, 53),
