@@ -56,7 +56,7 @@ targets. v0.1.0 does not have `netfilter=` and `tc=` there.
 | `mptcp` (prototype) | opening an MPTCP socket | everyone except root on the host |
 | `ipsec` (prototype) | IPsec (xfrm) settings | everyone except root on the host |
 | `ipv6` (prototype) | IPv6 sockets and routes | whoever is in a user namespace of its own |
-| `packet` (prototype) | packet sockets (`AF_PACKET`), as `tcpdump` and DHCP clients use them | whoever is in a user namespace of its own |
+| `packet` (prototype) | packet sockets (`AF_PACKET`, `AF_XDP`), as `tcpdump` and DHCP clients use them | whoever is in a user namespace of its own |
 | `sysctl` (prototype) | writing `ipfrag_high_thresh`, `ip6frag_high_thresh`, `nf_conntrack_frag6_high_thresh`, `tcp_child_ehash_entries` and `tcp_migrate_req` in `/proc/sys/net` | everyone except root on the host |
 | `gro` (prototype) | `ethtool`, and sending through `tun` in NAPI mode | whoever is in a user namespace of its own |
 | `tun` (prototype) | changing the link type of a `tun` device (`TUNSETLINK`) or the size of its packet header (`TUNSETVNETHDRSZ`) | whoever is in a user namespace of its own |
@@ -113,7 +113,7 @@ lsm-guard.** No exploit was run; that an operation is refused was tested.
   `GRO=block`: put `tun` in a file in `/etc/modules-load.d`. Otherwise its default
   network fails. Its containers have no IPv6 with `IPV6=block`.
 - If no virtual machines are used, also keep `vhost_net` from being loaded, with
-  `install vhost_net /bin/false` in a file in `/etc/modprobe.d`: CVE-2026-46321, 46322,
+  `install vhost_net /bin/false` (and the same for `vhost_vsock`) in a file in `/etc/modprobe.d`: CVE-2026-46321, 46322,
   139091, 143734 and 157716 need it together with tun.
 - `podman build` needs `--network=pasta`, `host` or `none` with `NETFILTER=block`. Do not
   use `--isolation=chroot`: lsm-guard does not see a container there.

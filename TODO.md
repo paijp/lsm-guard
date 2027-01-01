@@ -40,8 +40,9 @@ hours, and nobody but the author has reviewed them.
 
 Unfixed in RHEL 10 on 2027-01-01 and not covered by any target, judged from the
 descriptions only: CVE-2026-139219 without packet sockets, if that is possible.
-CVE-2026-146346 (keys) does
-not depend on a namespace, but it needs a process without a session keyring, and we found
+CVE-2026-99805 (nested VLAN
+tags) from `tun`, which takes frames of more than 64 KB: to be looked at again.
+CVE-2026-146346 (keys) does not depend on a namespace, but it needs a process without a session keyring, and we found
 none that a user can start. Many others have not been looked at.
 
 "Unfixed" means: neither an advisory nor an entry in the changelog of the kernel. Red

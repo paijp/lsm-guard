@@ -69,6 +69,8 @@ check "ulp, host user" "$(want ulp)" user $MORE ulp
 check "ulp, container root" "$(want ulp)" ct $MORE ulp
 check "packet, host root" allowed $MORE packet
 check "packet, user in a namespace" "$(want packet)" own $MORE packet
+check "xdp, host root" allowed $MORE xdp
+check "xdp, user in a namespace" "$(want packet)" own $MORE xdp
 for t in sysctl-frag sysctl-ehash; do
 	check "$t, host root" allowed $MORE $t
 	check "$t, user in a namespace" "$(want sysctl)" own $MORE $t
