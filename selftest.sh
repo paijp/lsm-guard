@@ -5,7 +5,7 @@ set -u
 cd "$(dirname "$0")" || exit 1
 [ -e /run/lsm-guard.ready ] || { echo "lsm-guard is not running"; exit 1; }
 m() { tr '\0' '\n' <"/proc/$(systemctl show -p MainPID --value lsm-guard)/cmdline" | sed -n "s/^$1=//p"; }
-for t in perf userns module netfilter tc; do
+for t in perf userns module netfilter tc ulp; do
 	case $(m $t) in off|watch|block) ;; *) echo "cannot read the mode of $t"; exit 1 ;; esac
 done
 bad=0
@@ -47,6 +47,12 @@ check "netfilter-late, user in a namespace" "$(want netfilter)" runuser -u nobod
 for t in tc-second tc-many; do check "$t, container root" "$(want tc)" ct $NL $t; done
 check "other route messages, container" allowed ct $NL route
 unlink /run/lsm-guard-netlink.py
+install -m 644 selftest-ulp.py /run/lsm-guard-ulp.py || exit 1
+ULP="python3 /run/lsm-guard-ulp.py"
+check "ulp, host root" allowed $ULP
+check "ulp, host user" "$(want ulp)" runuser -u nobody -- $ULP
+check "ulp, container root" "$(want ulp)" ct sh -c "ip link set lo up 2>/dev/null; $ULP"
+unlink /run/lsm-guard-ulp.py
 # An address family nobody has: socket() asks for net-pf-27 and fails either
 # way, so look at the log instead of the result.
 if [ "$(m module)" != off ]; then

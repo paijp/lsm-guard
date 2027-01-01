@@ -11,6 +11,9 @@ exploit has been run against lsm-guard.
 
 ## Changes
 
+- **v0.2.1** (not released yet)
+  - New target `ULP`, for CVE-2026-99056 and CVE-2026-80848. After an update it is on
+    `watch`; the other settings are kept.
 - **v0.2.0** (2026-12-30)
   - New targets `NETFILTER` (nftables) and `TC` (traffic control), for
     CVE-2026-161715, CVE-2026-157833 and CVE-2026-157714. After an update they are
@@ -39,6 +42,7 @@ targets. v0.1.0 does not have `netfilter=` and `tc=` there.
 | `module` | autoloading a kernel module | processes in a container |
 | `netfilter` | messages of `nft`, `iptables-nft` and `conntrack` to the kernel | everyone except root on the host |
 | `tc` | changing traffic control (`tc`) | everyone except root on the host |
+| `ulp` | attaching another protocol to a TCP socket (`TCP_ULP`: espintcp, tls, smc) | everyone except root on the host |
 
 "Container" means a process in a PID namespace of its own.
 
@@ -143,6 +147,28 @@ attack needs, and from tests that those operations are refused.
   loaded already, or for an unprivileged user on the host, it was not. As with
   tun, `USERNS=block` does not help with a container that has `CAP_NET_ADMIN`.
 - **Side effects**: see below.
+
+### CVE-2026-99056, CVE-2026-80848 (espintcp)
+
+- **What espintcp is for**: carrying IPsec inside a TCP connection, where a firewall
+  lets nothing else through. Most servers do not use it.
+- **Who can attack**: any user on the host and in a container. Neither a user namespace
+  nor any right is needed to attach espintcp to a TCP connection; this was tried.
+- **How**: by closing such a connection while data arrives for it.
+- **Possible damage**: use of freed memory, which may give the attacker more privileges.
+  The text of CVE-2026-99056 says that a published reproducer turns it into an exploit.
+- **Severity**: Red Hat rates both important.
+- **Affected, as of 2027-01-01**: Rocky Linux 10 (6.12.0-264.29.1.el10_3): not fixed.
+  Debian was not checked.
+- **Official measure**: update to 6.12.113, 6.18.57, 7.2.11 or later.
+- **Other measures**: none that we know of. espintcp is built into the kernel of Rocky
+  Linux 10, so it cannot be kept from being loaded, and
+  `user.max_user_namespaces=0` does not help.
+- **What lsm-guard does**: `make set ULP=block`. In a test, attaching espintcp was
+  refused to an unprivileged user and to root in a container.
+- **Side effects**: kernel TLS (kTLS) is refused too, except to root on the host. We
+  expect programs that try it, such as nginx with `ssl_conf_command Options KTLS`, to
+  go on without it. That was not tried.
 
 ### CVE-2026-161715 (nftables)
 

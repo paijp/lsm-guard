@@ -3,7 +3,7 @@
 #ifndef LSM_GUARD_H
 #define LSM_GUARD_H
 
-enum { T_PERF, T_USERNS, T_MODULE, T_NETFILTER, T_TC, T_MAX };
+enum { T_PERF, T_USERNS, T_MODULE, T_NETFILTER, T_TC, T_ULP, T_MAX };
 enum { M_OFF, M_WATCH, M_BLOCK };
 
 struct lg_event {

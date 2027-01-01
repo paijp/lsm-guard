@@ -8,6 +8,7 @@
 //   netfilter  messages of nft, iptables-nft and conntrack to the kernel,
 //              by anyone but root on the host
 //   tc      changing traffic control (tc), by anyone but root on the host
+//   ulp     attaching another protocol to a TCP socket, by anyone but root on the host
 //
 // "Container" means a process in a PID namespace of its own. Root in the
 // initial PID namespace is never refused and never reported.
@@ -174,6 +175,22 @@ int BPF_PROG(on_tc, struct sock *sk, struct sk_buff *skb)
 		left -= step;
 	}
 	return hit(T_TC, c, 0, 0);	/* could not see all of it */
+}
+
+/* TCP_ULP hands a TCP connection to another part of the kernel: espintcp (IPsec over
+ * TCP), tls (kTLS), smc. The name is in the memory of the program, which can change it
+ * after a check, so all of them are refused. */
+SEC("lsm/socket_setsockopt")
+int BPF_PROG(on_ulp, struct socket *sock, int level, int opt)
+{
+	int c;
+
+	if (level != 6 || opt != 31)	/* IPPROTO_TCP, TCP_ULP */
+		return 0;
+	c = in_container();
+	if (!c && (__u32)bpf_get_current_uid_gid() == 0)
+		return 0;
+	return hit(T_ULP, c, 0, 0);
 }
 
 char LICENSE[] SEC("license") = "GPL";

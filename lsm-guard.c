@@ -2,7 +2,7 @@
 // lsm-guard loader: attach the BPF LSM programs and log each hit to stdout
 // (the journal, under systemd). Refusals also run the notify helper.
 //
-//   lsm-guard perf=MODE userns=MODE module=MODE netfilter=MODE tc=MODE
+//   lsm-guard perf=MODE userns=MODE module=MODE netfilter=MODE tc=MODE ulp=MODE
 //                                                   MODE: off | watch | block
 //
 // The programs stay attached only while this process runs.
@@ -21,7 +21,7 @@
 #define READY  "/run/lsm-guard.ready"
 #define NOTIFY "/usr/local/lib/lsm-guard/notify"
 
-static const char *const targets[T_MAX] = { "perf", "userns", "module", "netfilter", "tc" };
+static const char *const targets[T_MAX] = { "perf", "userns", "module", "netfilter", "tc", "ulp" };
 static const char *const modes[] = { "off", "watch", "block" };
 static volatile sig_atomic_t stop;
 
@@ -118,7 +118,7 @@ int main(int argc, char **argv)
 	int err, i;
 
 	if (parse(argc, argv, mode)) {
-		fprintf(stderr, "usage: lsm-guard perf=MODE userns=MODE module=MODE netfilter=MODE tc=MODE  (off|watch|block)\n");
+		fprintf(stderr, "usage: lsm-guard perf=MODE userns=MODE module=MODE netfilter=MODE tc=MODE ulp=MODE  (off|watch|block)\n");
 		return 2;
 	}
 	setvbuf(stdout, NULL, _IOLBF, 0);
@@ -139,6 +139,7 @@ int main(int argc, char **argv)
 	bpf_program__set_autoload(skel->progs.on_module, mode[T_MODULE] != M_OFF);
 	bpf_program__set_autoload(skel->progs.on_netfilter, mode[T_NETFILTER] != M_OFF);
 	bpf_program__set_autoload(skel->progs.on_tc, mode[T_TC] != M_OFF);
+	bpf_program__set_autoload(skel->progs.on_ulp, mode[T_ULP] != M_OFF);
 	err = lsm_guard_bpf__load(skel);
 	if (!err)
 		err = lsm_guard_bpf__attach(skel);
