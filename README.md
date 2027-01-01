@@ -11,6 +11,8 @@ exploit has been run against lsm-guard.
 
 ## Changes
 
+- **v0.2.1** (not released yet): new target `ULP`, for CVE-2026-99056 and
+  CVE-2026-80848. It is also on a branch of its own, without the prototypes below.
 - **Not released** (prototype, tried on one test server with Rocky Linux 10.3)
   - New targets `PIN`, `SOCKOPT`, `MPTCP`, `IPSEC`, `IPV6`, `GRO`,
     `CHROOT` and `TUN`.
@@ -48,6 +50,7 @@ targets. v0.1.0 does not have `netfilter=` and `tc=` there.
 | `netfilter` | messages of `nft`, `iptables-nft` and `conntrack` to the kernel | everyone except root on the host |
 | `tc` | changing traffic control (`tc`) | everyone except root on the host |
 | `pin` (prototype, not released) | pinning too many pages of memory; the program is killed | everyone, root on the host included |
+| `ulp` | attaching another protocol to a TCP socket (`TCP_ULP`: espintcp, tls, smc) | everyone except root on the host |
 | `sockopt` (prototype) | socket options: zero copy, `SO_CNX_ADVICE`, filters for `SO_REUSEPORT`, `SO_REUSEPORT` for UDP, multicast routing | everyone except root on the host; services on the host with `CAP_NET_BIND_SERVICE`, such as `named`, may share UDP ports |
 | `mptcp` (prototype) | opening an MPTCP socket | everyone except root on the host |
 | `ipsec` (prototype) | IPsec (xfrm) settings | everyone except root on the host |
@@ -215,6 +218,28 @@ attack needs, and from tests that those operations are refused.
   loaded already, or for an unprivileged user on the host, it was not. As with
   tun, `USERNS=block` does not help with a container that has `CAP_NET_ADMIN`.
 - **Side effects**: see below.
+
+### CVE-2026-99056, CVE-2026-80848 (espintcp)
+
+- **What espintcp is for**: carrying IPsec inside a TCP connection, where a firewall
+  lets nothing else through. Most servers do not use it.
+- **Who can attack**: any user on the host and in a container. Neither a user namespace
+  nor any right is needed to attach espintcp to a TCP connection; this was tried.
+- **How**: by closing such a connection while data arrives for it.
+- **Possible damage**: use of freed memory, which may give the attacker more privileges.
+  The text of CVE-2026-99056 says that a published reproducer turns it into an exploit.
+- **Severity**: Red Hat rates both important.
+- **Affected, as of 2027-01-01**: Rocky Linux 10 (6.12.0-264.29.1.el10_3): not fixed.
+  Debian was not checked.
+- **Official measure**: update to 6.12.113, 6.18.57, 7.2.11 or later.
+- **Other measures**: none that we know of. espintcp is built into the kernel of Rocky
+  Linux 10, so it cannot be kept from being loaded, and
+  `user.max_user_namespaces=0` does not help.
+- **What lsm-guard does**: `make set ULP=block`. In a test, attaching espintcp was
+  refused to an unprivileged user and to root in a container.
+- **Side effects**: kernel TLS (kTLS) is refused too, except to root on the host.
+  Programs that ask for it are expected to go on without it. `openssl s_server -ktls`
+  run by an unprivileged user did; nginx was not tried.
 
 ### CVE-2026-161715 (nftables)
 

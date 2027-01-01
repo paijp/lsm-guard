@@ -42,6 +42,10 @@ def tun(flags, request=None, value=0):
     else:
         os.write(f, b"\x45" + bytes(19))
 
+def ulp():
+    a = socket.create_server(("127.0.0.1", 0))
+    socket.create_connection(a.getsockname()).setsockopt(6, 31, b"lsm-guard-test")   # does not exist
+
 def check(r):
     if r:
         raise OSError(ctypes.get_errno(), "")
@@ -69,6 +73,7 @@ def enter(jail):            # nobody enters a user namespace of its own, perhaps
 R = struct.pack("BBBBBBBBI", 10, 64, 0, 0, 254, 3, 0, 1, 0)   # a route without a target
 what = {
     "userns": lambda: check(libc.unshare(NEWUSER)),
+    "ulp": ulp,
     "zerocopy": lambda: option(1, 60),
     "cnx-advice": lambda: option(1, 53),
     "reuseport-udp": lambda: option(1, 15, socket.SOCK_DGRAM),

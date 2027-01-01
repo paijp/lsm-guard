@@ -8,6 +8,7 @@
 //   netfilter  messages of nft, iptables-nft and conntrack to the kernel,
 //              by anyone but root on the host
 //   tc      changing traffic control (tc), by anyone but root on the host
+//   ulp     attaching another protocol to a TCP socket, by anyone but root on the host
 //   sockopt socket options that servers rarely need, by anyone but root on the host
 //   mptcp   opening an MPTCP socket, by anyone but root on the host
 //   ipsec   IPsec (xfrm) settings, by anyone but root on the host
@@ -270,6 +271,20 @@ int BPF_PROG(on_sockopt, struct socket *sock, int level, int opt)
 	    BPF_CORE_READ(bpf_get_current_task_btf(), cred, cap_effective.val) & (1ULL << 10))
 		return 0;
 	return host_root(c) ? 0 : hit(T_SOCKOPT, c, 0, level << 16 | opt);
+}
+
+/* TCP_ULP hands a TCP connection to another part of the kernel: espintcp (IPsec over
+ * TCP), tls (kTLS), smc. The name is in the memory of the program, which can change it
+ * after a check, so all of them are refused. */
+SEC("lsm/socket_setsockopt")
+int BPF_PROG(on_ulp, struct socket *sock, int level, int opt)
+{
+	int c;
+
+	if (level != 6 || opt != 31)	/* IPPROTO_TCP, TCP_ULP */
+		return 0;
+	c = in_container();
+	return host_root(c) ? 0 : hit(T_ULP, c, 0, 0);
 }
 
 /* The errors are those of a kernel without the protocol: programs fall back to others. */

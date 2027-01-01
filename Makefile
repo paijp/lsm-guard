@@ -14,7 +14,7 @@ help:
 	@printf "  make install                 build, and start with every target on watch\n"
 	@printf "  make set PERF=block          change a mode, off|watch|block, of\n"
 	@printf "                               PERF USERNS MODULE NETFILTER TC PIN\n"
-	@printf "                               SOCKOPT MPTCP IPSEC IPV6 GRO CHROOT TUN\n"
+	@printf "                               SOCKOPT MPTCP IPSEC IPV6 GRO CHROOT TUN ULP\n"
 	@printf "  make set MAILTO=you@example  mail on a refusal (at most every 10 min)\n"
 	@printf "                               and when the guard cannot run\n"
 	@printf "  make status | log | summary  summary counts hits\n"
@@ -57,7 +57,7 @@ install:
 	@$(MAKE) --no-print-directory status
 
 set:
-	@for kv in $(foreach k,PERF USERNS MODULE NETFILTER TC PIN SOCKOPT MPTCP IPSEC IPV6 GRO CHROOT TUN,$(if $($(k)),$(k)=$($(k)))); do \
+	@for kv in $(foreach k,PERF USERNS MODULE NETFILTER TC PIN SOCKOPT MPTCP IPSEC IPV6 GRO CHROOT TUN ULP,$(if $($(k)),$(k)=$($(k)))); do \
 	  case $$kv in *=off|*=watch|*=block) ;; *) echo "bad mode: $$kv"; exit 1 ;; esac; \
 	  sed -i "/^$${kv%%=*}=/d" $(CONF); echo "$$kv" >> $(CONF); done
 	@$(if $(PINMAX),sed -i '/^PINMAX=/d' $(CONF); echo 'PINMAX=$(PINMAX)' >> $(CONF))
@@ -67,7 +67,7 @@ set:
 	@$(MAKE) --no-print-directory status
 
 status:
-	@grep -E '^(PERF|USERNS|MODULE|NETFILTER|TC|PIN|PINMAX|SOCKOPT|MPTCP|IPSEC|IPV6|GRO|CHROOT|TUN|MAILTO)=' $(CONF)
+	@grep -E '^(PERF|USERNS|MODULE|NETFILTER|TC|PIN|PINMAX|SOCKOPT|MPTCP|IPSEC|IPV6|GRO|CHROOT|TUN|ULP|MAILTO)=' $(CONF)
 	@echo "service: $$(systemctl is-active lsm-guard) $$([ -e /run/lsm-guard.ready ] && echo attached || echo 'NOT attached')"
 	@echo "programs pinned in the kernel: $$(find /sys/fs/bpf/lsm-guard -type f 2>/dev/null | wc -l)"
 

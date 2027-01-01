@@ -5,7 +5,7 @@ set -u
 cd "$(dirname "$0")" || exit 1
 [ -e /run/lsm-guard.ready ] || { echo "lsm-guard is not running"; exit 1; }
 m() { tr '\0' '\n' <"/proc/$(systemctl show -p MainPID --value lsm-guard)/cmdline" | sed -n "s/^$1=//p"; }
-for t in perf userns module netfilter tc sockopt mptcp ipsec ipv6 gro chroot tun; do
+for t in perf userns module netfilter tc sockopt mptcp ipsec ipv6 gro chroot tun ulp; do
 	case $(m $t) in off|watch|block) ;; *) echo "cannot read the mode of $t"; exit 1 ;; esac
 done
 bad=0
@@ -64,6 +64,9 @@ for t in zerocopy cnx-advice reuseport-udp reuseport-filter; do
 	check "$t, host user" "$(want sockopt)" user $MORE $t
 	check "$t, container root" "$(want sockopt)" ct $MORE $t
 done
+check "ulp, host root" allowed $MORE ulp
+check "ulp, host user" "$(want ulp)" user $MORE ulp
+check "ulp, container root" "$(want ulp)" ct $MORE ulp
 check "reuseport-tcp, host user" allowed user $MORE reuseport-tcp
 check "multicast, host root" allowed unshare -n $MORE multicast
 check "multicast, user in a namespace" "$(want sockopt)" own $MORE multicast
