@@ -279,8 +279,9 @@ int main(int argc, char **argv)
 	USE(on_enter, T_CHROOT);
 	USE(on_tunset, T_TUN);
 	USE(on_tunset32, T_TUN);
-	USE(on_write_size, T_TUN);
-	USE(on_tun_size, T_TUN);
+	/* these run at every read and write of every program: only if there is a limit */
+	bpf_program__set_autoload(skel->progs.on_write_size, mode[T_TUN] && tunmax);
+	bpf_program__set_autoload(skel->progs.on_tun_size, mode[T_TUN] && tunmax);
 	USE(on_tun_header, T_TUN);
 	skel->rodata->tun_max = tunmax;
 	USE(on_ulp, T_ULP);

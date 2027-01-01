@@ -357,7 +357,6 @@ static __always_inline int bad_sysctl(const char *n)
 	       !bpf_strncmp(n, 32, "nf_conntrack_frag6_high_thresh") ||
 	       !bpf_strncmp(n, 32, "tcp_child_ehash_entries") ||
 	       !bpf_strncmp(n, 32, "tcp_migrate_req") ||
-	       !bpf_strncmp(n, 32, "nf_hooks_lwtunnel") ||
 	       !bpf_strncmp(n, 32, "disable_ipv6");
 }
 

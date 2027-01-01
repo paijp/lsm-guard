@@ -57,7 +57,7 @@ targets. v0.1.0 does not have `netfilter=` and `tc=` there.
 | `ipsec` (prototype) | IPsec (xfrm) settings | everyone except root on the host |
 | `ipv6` (prototype) | IPv6 sockets (in a container only raw ones), and changing IPv6 routes | whoever is in a user namespace of its own |
 | `packet` (prototype) | packet sockets (`AF_PACKET`, `AF_XDP`), as `tcpdump` and DHCP clients use them, and raw IPv4 sockets | whoever is in a user namespace of its own |
-| `sysctl` (prototype) | writing `ipfrag_high_thresh`, `ip6frag_high_thresh`, `nf_conntrack_frag6_high_thresh`, `tcp_child_ehash_entries`, `tcp_migrate_req`, `nf_hooks_lwtunnel` and `disable_ipv6` in `/proc/sys/net` | everyone except root on the host |
+| `sysctl` (prototype) | writing `ipfrag_high_thresh`, `ip6frag_high_thresh`, `nf_conntrack_frag6_high_thresh`, `tcp_child_ehash_entries`, `tcp_migrate_req` and `disable_ipv6` in `/proc/sys/net` | everyone except root on the host |
 | `gro` (prototype) | `ethtool`, and sending through `tun` in NAPI mode | whoever is in a user namespace of its own |
 | `tun` (prototype) | changing the link type of a `tun` device (`TUNSETLINK`) or the size of its packet header (`TUNSETVNETHDRSZ`); with `TUNMAX`, writing packets larger than that | whoever is in a user namespace of its own |
 | `chroot` (prototype) | entering a user namespace from a chroot | everyone without `CAP_SYS_CHROOT` |
@@ -143,17 +143,20 @@ they help follows from what the attacks need.
 | File | Contents | For |
 |---|---|---|
 | `/etc/sysctl.d/90-kernel-surface.conf` | `net.ipv4.tcp_rmem = 4096 131072 1048576` | CVE-2026-143240: makes it about 11 times harder, does not stop it. A single far away sender gets slower |
-| | `kernel.panic_on_warn = 0` | the default. With 1, CVE-2026-143347 stops the machine; with 0 it is a line in the log and a failed send on one connection |
 | | `net.ipv4.udp_mem = 8192 16384 32768` | CVE-2026-139219: one packet must not reach 65537 sockets at once. Each UDP socket with an unread packet counts as a page of 4 KB at least, so the last number, in pages, must stay well below 65536 |
 | | `kernel.panic = 10` | with `kernel.panic_on_oops = 1`, the default there, the machine reboots after a crash instead of standing still |
-| | `net.mptcp.enabled = 0` | CVE-2026-146163, 143148. The default already; only for the first network namespace |
-| `/etc/systemd/system.conf.d/memlock.conf` and `user.conf.d/` | `[Manager]`<br>`DefaultLimitMEMLOCK=0` | CVE-2026-143210, and memory registered for `AF_XDP` |
+| `/etc/systemd/system.conf.d/memlock.conf` and `user.conf.d/` | `[Manager]`<br>`DefaultLimitMEMLOCK=0` | CVE-2026-143210, and memory registered for `AF_XDP`. Not needed where `SOCKOPT` and `PACKET` are on `block` and `kernel.io_uring_disabled` is 2, the default there |
 | `/etc/modprobe.d/kernel-surface.conf` | `install NAME /bin/false`, one line for each: `sctp`, `ipvlan`, `macvlan`, `macsec`, `br_netfilter`, `cls_flower`, `tls`, `vhost_net`, `vhost_vsock`; and `tun`, if rootless podman, VPNs and virtual machines are not used | CVE-2026-143534, 143217, 157835, 157836, 157698, 157714, 143152, and those that need tun. **Leave out what you use** |
 | `/etc/modprobe.d/tunnels-off.conf` | `install NAME /bin/false`, one line for each: `ip_gre`, `ip6_gre`, `ipip`, `sit`, `ip6_tunnel`, `ip_vti`, `ip6_vti`, `vxlan`, `geneve`, `bareudp`, `wireguard`, `fou`, `fou6`, `mpls_router`, `mpls_iptunnel`; for IPsec `esp4`, `esp6`, `ah4`, `ah6`, `ipcomp`, `ipcomp6` | CVE-2026-99636 and other faults in tunnels, also if `MODULE` is not on `block`. Stops root too, unless the module is loaded already: reboot, or `modprobe -r`. podman with its usual networks does not need them. **Leave out what you use** |
 | `/etc/modprobe.d/iptables-legacy-off.conf` | written by `make legacy-off`; to undo, delete the file | `NETFILTER` does not see the old interface of iptables; this keeps its modules from loading. nftables, firewalld, podman and `iptables-nft` do not use them. `make legacy-off` ends with an error and writes nothing if `iptables -V` does not say `nf_tables`, or if the modules are loaded now: the firewall would be gone after a reboot. `make legacy-check` only looks |
 | `/etc/udev/rules.d/90-gro-off.rules` | `ACTION=="add", SUBSYSTEM=="net", KERNEL!="lo", RUN+="/usr/sbin/ethtool -K $name gro off", RUN+="/usr/sbin/ethtool -K $name rx-gro-hw off"` | CVE-2026-161656, 143201, 143136, 143137, 143138, 143579 against packets from outside; `rx-gro-hw` for 98954, where the host of a virtual machine could pass on a malformed one. Where `ethtool -k` shows `[fixed]`, the host of the virtual machine does not let it be turned off. No difference in speed at 100 Mbit/s |
 | kernel command line | `ipv6.disable_ipv6=1` | if IPv6 is not used: no network namespace starts with IPv6 addresses, and with `SYSCTL=block` nobody but root on the host can turn it on. CVE-2026-143202, 157840 and others need IPv6 traffic. **Not `ipv6.disable=1`**, which takes the sockets away too: nginx with `listen [::]` started with the former and fails with the latter. NetworkManager turns IPv6 on again for a connection with `ipv6.method=auto`, whatever this and `sysctl` say: `nmcli con mod NAME ipv6.method disabled`, then look at `ip -6 addr` |
 | kernel command line | `nr_cpus=1` | CVE-2026-146366, 143219, 157637: they need a second CPU. Makes 146167 harder, does not stop it. Only where one CPU is enough |
+
+Two defaults must stay as they are, without a file for them: `kernel.panic_on_warn = 0` (with 1,
+CVE-2026-143347 stops the machine; with 0 it is a line in the log and a failed send on one
+connection) and `net.mptcp.enabled = 0` (CVE-2026-146163, 143148; some other distributions
+have 1).
 
 Keep also: no `CAP_NET_RAW` or `CAP_NET_ADMIN` for containers, and no tunnels on the host
 without need (CVE-2026-143522 can then be reached from outside).
