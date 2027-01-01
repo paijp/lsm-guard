@@ -378,27 +378,22 @@ int BPF_PROG(on_ethtool_nl, struct sock *sk, struct sk_buff *skb)
 }
 
 /* Is the root directory of this task another one than that of its mount namespace?
- * Goes up from it as /proc/PID/root does (__prepend_path() in fs/d_path.c), from mount
- * to mount. That path is "/" only if every step starts at the top of a mount. Only who
- * may mount or chroot can change what is read here. */
+ * A normal "/" is the top of a mount that lies on the top of the first mount of the
+ * namespace. Anything else counts as a chroot, also a "/" with more mounts in between.
+ * Only who may mount or chroot can change what is read here. */
 static __always_inline int chrooted(void)
 {
 	struct task_struct *t = bpf_get_current_task_btf();
-	struct dentry *dentry = BPF_CORE_READ(t, fs, root.dentry);
+	struct mount *first = BPF_CORE_READ(t, nsproxy, mnt_ns, root);
 	struct vfsmount *root = BPF_CORE_READ(t, fs, root.mnt);
-	struct mount *mnt = container_of(root, struct mount, mnt), *parent;
-	int i;
+	struct mount *mnt = container_of(root, struct mount, mnt);
 
-	for (i = 0; i < 32; i++) {
-		if (dentry != BPF_CORE_READ(mnt, mnt.mnt_root))
-			return 1;
-		parent = BPF_CORE_READ(mnt, mnt_parent);
-		if (parent == mnt)	/* the top: of this namespace, or of something unmounted? */
-			return mnt != BPF_CORE_READ(t, nsproxy, mnt_ns, root);
-		dentry = BPF_CORE_READ(mnt, mnt_mountpoint);
-		mnt = parent;
-	}
-	return 1;	/* too deep to tell */
+	if (BPF_CORE_READ(t, fs, root.dentry) != BPF_CORE_READ(mnt, mnt.mnt_root))
+		return 1;
+	if (mnt == first)
+		return 0;
+	return BPF_CORE_READ(mnt, mnt_parent) != first ||
+	       BPF_CORE_READ(mnt, mnt_mountpoint) != BPF_CORE_READ(first, mnt.mnt_root);
 }
 
 /* setns() asks for CAP_SYS_ADMIN in the user namespace to enter. As in the fixed kernel,
