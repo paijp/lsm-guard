@@ -6,7 +6,7 @@ cd "$(dirname "$0")" || exit 1
 [ -e /run/lsm-guard.ready ] || { echo "lsm-guard is not running"; exit 1; }
 sleep 1	# after a restart the programs of before refuse a little longer
 m() { tr '\0' '\n' <"/proc/$(systemctl show -p MainPID --value lsm-guard)/cmdline" | sed -n "s/^$1=//p"; }
-for t in perf userns module netfilter tc pin sockopt mptcp ipsec ipv6 gro chroot tun ulp packet sysctl; do
+for t in perf userns module netfilter tc pin sockopt mptcp ipsec ipv6 gro chroot tun ulp packet sysctl link; do
 	case $(m $t) in off|watch|block|blockall|blockcontainer|blockhost) ;; *) echo "cannot read the mode of $t"; exit 1 ;; esac
 done
 bad=0
@@ -94,7 +94,7 @@ check "raw4, host root" allowed $MORE raw4
 check "raw4, user in a namespace" "$(want packet host)" own $MORE raw4
 check "xdp, host root" allowed $MORE xdp
 check "xdp, user in a namespace" "$(want packet host)" own $MORE xdp
-for t in sysctl-frag sysctl-ehash sysctl-ipv6; do
+for t in sysctl-frag sysctl-ehash sysctl-ipv6 sysctl-lwtunnel; do
 	check "$t, host root" allowed $MORE $t
 	check "$t, user in a namespace" "$(want sysctl host)" own $MORE $t
 done
@@ -106,6 +106,11 @@ if [ "$(want packet host)" = refused ]; then
 else
 	check "multicast, user in a namespace" "$(want sockopt host)" own $MORE multicast
 fi
+for t in link link-ioctl; do
+	check "$t, host root" allowed unshare -n $MORE $t
+	check "$t, user in a namespace" "$(want link host)" own $MORE $t
+done
+check "link-up, user in a namespace" allowed own $MORE link-up
 check "route6-ioctl, host root" allowed unshare -n $MORE route6-ioctl
 check "route6-ioctl, user in namespaces" "$(want ipv6 container)" pown $MORE route6-ioctl
 check "multicast, container root" "$(want sockopt container)" ct unshare -n $MORE multicast
@@ -141,7 +146,7 @@ else
 	echo "skip tun: not loaded"
 fi
 install -m 644 selftest-outside.py /run/lsm-guard-outside.py || exit 1
-for t in netfilter:netfilter tc:tc ipsec:ipsec route6:ipv6 ethtool:gro ethtool-netlink:gro; do
+for t in netfilter:netfilter tc:tc ipsec:ipsec route6:ipv6 ethtool:gro ethtool-netlink:gro link:link; do
 	check "${t%:*}, owner from outside" "$(want ${t#*:} host)" outside ${t%:*}
 done
 if [ -d /sys/module/tun ]; then

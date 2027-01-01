@@ -16,6 +16,7 @@
 //   ipv6    IPv6 sockets (in a container only raw ones) and IPv6 routes, inside a user namespace of one's own
 //   sysctl  writing a few settings in /proc/sys, by anyone but root on the host
 //   packet  packet sockets (AF_PACKET, AF_XDP) and raw IPv4 sockets, inside a user namespace of one's own
+//   link    making virtual network devices (bridge, veth, vlan and so on), inside a user namespace of one's own
 //   gro     what turns on receive offload (GRO), inside a user namespace of one's own
 //   tun     two rare settings of tun, inside a user namespace of one's own
 //   chroot  entering a user namespace while in a chroot
@@ -389,6 +390,7 @@ static __always_inline int bad_sysctl(const char *n)
 	       !bpf_strncmp(n, 32, "nf_conntrack_frag6_high_thresh") ||
 	       !bpf_strncmp(n, 32, "tcp_child_ehash_entries") ||
 	       !bpf_strncmp(n, 32, "tcp_migrate_req") ||
+	       !bpf_strncmp(n, 32, "nf_hooks_lwtunnel") ||	/* one switch for the whole kernel */
 	       !bpf_strncmp(n, 32, "disable_ipv6");
 }
 
@@ -470,6 +472,59 @@ int BPF_PROG(on_route6, struct sock *sk, struct sk_buff *skb)
 	return has_message(skb, 24, 25, 10) ? hit(T_IPV6, in_container(), 0, 0) : 0;
 }
 
+/* Does a message make a device? RTM_NEWLINK also changes devices, which pasta and others
+ * need. The one that makes one says which kind, in the attribute IFLA_LINKINFO. */
+static __always_inline int makes_link(struct sk_buff *skb)
+{
+	unsigned char *data = skb->data, *attr;
+	__u32 left = skb->len, step, room;
+	struct nlmsghdr h;
+	struct nlattr a;
+	int i, k;
+
+	for (i = 0; i < 8; i++) {
+		if (left < sizeof(h))
+			return 0;
+		if (bpf_probe_read_kernel(&h, sizeof(h), data))
+			return 1;
+		if (h.nlmsg_len < sizeof(h) || h.nlmsg_len > left)
+			return 0;
+		if (h.nlmsg_type == 16) {	/* RTM_NEWLINK, struct ifinfomsg */
+			attr = data + 32;
+			room = h.nlmsg_len > 32 ? h.nlmsg_len - 32 : 0;
+			for (k = 0; k < 64 && room >= sizeof(a); k++) {
+				if (bpf_probe_read_kernel(&a, sizeof(a), attr))
+					return 1;
+				if (a.nla_len < sizeof(a) || a.nla_len > room)
+					break;
+				if ((a.nla_type & 0x3fff) == 18)	/* IFLA_LINKINFO */
+					return 1;
+				step = (a.nla_len + 3) & ~3U;
+				if (step >= room)
+					break;
+				attr += step;
+				room -= step;
+			}
+			if (k == 64)
+				return 1;	/* could not see all of it */
+		}
+		step = (h.nlmsg_len + 3) & ~3U;
+		if (step >= left)
+			return 0;
+		data += step;
+		left -= step;
+	}
+	return 1;
+}
+
+SEC("lsm/netlink_send")
+int BPF_PROG(on_link, struct sock *sk, struct sk_buff *skb)
+{
+	if (sk->sk_protocol != NETLINK_ROUTE || !own_ns(sk))
+		return 0;
+	return makes_link(skb) ? hit(T_LINK, in_container(), 0, 0) : 0;
+}
+
 /* Receive offload is turned on with ethtool, or by opening tun in NAPI mode.
  * ethtool has two ways in: an ioctl and a generic netlink family. What the ioctl asks
  * for is in the memory of the program, which can change it after a check, so all of it
@@ -489,14 +544,18 @@ static __always_inline struct sock *file_sock(struct file *file)
 
 static __always_inline int socket_ioctl(struct file *file, unsigned int cmd)
 {
+	/* the old ways to make a bridge or a vlan: SIOC[GS]IFBR, SIOCBRADDBR, SIOCBRADDIF, SIOCSIFVLAN */
+	int link = cmd == 0x8940 || cmd == 0x8941 || cmd == 0x89a0 || cmd == 0x89a2 || cmd == 0x8983;
 	struct sock *sk;
 
 	/* SIOCETHTOOL, SIOCADDRT, SIOCDELRT */
-	if (cmd != 0x8946 && cmd != 0x890B && cmd != 0x890C)
+	if (!link && cmd != 0x8946 && cmd != 0x890B && cmd != 0x890C)
 		return 0;
 	sk = file_sock(file);
 	if (!sk || !own_ns(sk))
 		return 0;
+	if (link)
+		return mode[T_LINK] ? hit(T_LINK, in_container(), 0, 0) : 0;
 	if (cmd == 0x8946)
 		return mode[T_GRO] ? hit(T_GRO, in_container(), 0, 0) : 0;
 	/* not AF_INET: that one is for IPv4. Others may pass it on to an IPv6 socket (smc) */

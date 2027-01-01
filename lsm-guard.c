@@ -32,7 +32,7 @@
 #define NOTIFY "/usr/local/lib/lsm-guard/notify"
 
 static const char *const targets[T_MAX] = { "perf", "userns", "module", "netfilter", "tc", "pin",
-	"sockopt", "mptcp", "ipsec", "ipv6", "gro", "chroot", "tun", "ulp", "packet", "sysctl" };
+	"sockopt", "mptcp", "ipsec", "ipv6", "gro", "chroot", "tun", "ulp", "packet", "sysctl", "link" };
 static const char *const modes[M_MAX] = { "off", "watch", "blockall", "blockcontainer", "blockhost" };
 static volatile sig_atomic_t stop;
 static unsigned long long pinmax = 100000, tunmax;
@@ -277,7 +277,8 @@ static void parse(int argc, char **argv, int *mode)
 }
 
 /* which targets a program serves */
-static const struct { const char *prog; int a, b; } uses[] = {
+static const struct { const char *prog; int a, b, c; } uses[] = {
+	{ "on_link", T_LINK, -1 },
 	{ "on_perf", T_PERF, -1 }, { "on_userns", T_USERNS, -1 }, { "on_module", T_MODULE, -1 },
 	{ "on_netfilter", T_NETFILTER, -1 }, { "on_tc", T_TC, -1 },
 	{ "on_pin", T_PIN, -1 }, { "on_pin_fast", T_PIN, -1 }, { "on_pin_remote", T_PIN, -1 },
@@ -286,7 +287,7 @@ static const struct { const char *prog; int a, b; } uses[] = {
 	{ "on_sockopt", T_SOCKOPT, -1 }, { "on_getsockopt", T_SOCKOPT, -1 },
 	{ "on_mptcp", T_MPTCP, -1 }, { "on_ipsec", T_IPSEC, -1 },
 	{ "on_ipv6", T_IPV6, -1 }, { "on_route6", T_IPV6, -1 },
-	{ "on_ethtool", T_GRO, T_IPV6 }, { "on_ethtool32", T_GRO, T_IPV6 },
+	{ "on_ethtool", T_GRO, T_IPV6, T_LINK }, { "on_ethtool32", T_GRO, T_IPV6, T_LINK },
 	{ "on_ethtool_nl", T_GRO, -1 }, { "on_tun", T_GRO, -1 }, { "on_enter", T_CHROOT, -1 },
 	{ "on_tunset", T_TUN, -1 }, { "on_tunset32", T_TUN, -1 }, { "on_tun_header", T_TUN, -1 },
 	{ "on_write_size", T_TUN, -1 }, { "on_tun_size", T_TUN, -1 },
@@ -302,7 +303,8 @@ static int wanted(const char *prog, const int *mode)
 		return 0;
 	for (i = 0; i < sizeof(uses) / sizeof(uses[0]); i++)
 		if (!strcmp(prog, uses[i].prog))
-			return mode[uses[i].a] || (uses[i].b >= 0 && mode[uses[i].b]);
+			return mode[uses[i].a] || (uses[i].b > 0 && mode[uses[i].b]) ||
+			       (uses[i].c > 0 && mode[uses[i].c]);
 	return 0;
 }
 

@@ -82,7 +82,7 @@ descriptions and the source. Left to look at, in this order:
 
 Looked at one by one on 2027-01-01, for the 280 CVEs.
 
-- Removed: `nf_hooks_lwtunnel` from `SYSCTL` (`IPV6` and `NETFILTER` cut that already), the
+- Removed: the
   files for two settings that are the default, and the size hooks of `TUN` where `TUNMAX`
   is not set (they ran at every read and write).
 - Kept, because each cuts something alone:

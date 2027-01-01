@@ -53,6 +53,7 @@ try:
      "tc": lambda: ask(rt, 37, struct.pack("BxHiIII", 0, 0, 0x7ffffff0, 0, 0xffffffff, 0)),
      "ipsec": lambda: ask(xf, 0x1d, bytes(4)),
      "route6": lambda: ask(rt, 25, struct.pack("BBBBBBBBI", 10, 64, 0, 0, 254, 3, 0, 1, 0)),
+     "link": lambda: ask(rt, 16, struct.pack("BxHiII", 0, 0, 0, 0, 0) + struct.pack("HHHH8s", 16, 18, 12, 1, b"lsmgnone")),
      "ethtool": ethtool,
      "ethtool-netlink": lambda: ask(gn, ethtool_id(), struct.pack("BBH", 1, 1, 0)),
      "tun-write": lambda: os.write(fds[5], b"\x45" + bytes(19)),

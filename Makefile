@@ -16,7 +16,7 @@ help:
 	@printf "  make set PERF=block          change a mode: off, watch, blockall, blockcontainer,\n"
 	@printf "                               blockhost, or block (as in v0.2.0), of\n"
 	@printf "                               PERF USERNS MODULE NETFILTER TC PIN\n"
-	@printf "                               SOCKOPT MPTCP IPSEC IPV6 GRO CHROOT TUN ULP PACKET SYSCTL\n"
+	@printf "                               SOCKOPT MPTCP IPSEC IPV6 GRO CHROOT TUN ULP PACKET SYSCTL LINK\n"
 	@printf "  make set MAILTO=you@example  mail on a refusal (at most every 10 min)\n"
 	@printf "                               and when the guard cannot run\n"
 	@printf "  make status | log | summary  summary counts hits\n"
@@ -61,12 +61,12 @@ install:
 	@$(MAKE) --no-print-directory status
 
 set:
-	@for kv in $(foreach k,PERF USERNS MODULE NETFILTER TC PIN SOCKOPT MPTCP IPSEC IPV6 GRO CHROOT TUN ULP PACKET SYSCTL,$(if $($(k)),$(k)=$($(k)))); do \
+	@for kv in $(foreach k,PERF USERNS MODULE NETFILTER TC PIN SOCKOPT MPTCP IPSEC IPV6 GRO CHROOT TUN ULP PACKET SYSCTL LINK,$(if $($(k)),$(k)=$($(k)))); do \
 	  case $$kv in *=off|*=watch|*=block|*=blockall|*=blockcontainer|*=blockhost) ;; *) echo "bad mode: $$kv"; exit 1 ;; esac; done; \
 	p='$(PINMAX)'; t='$(TUNMAX)'; \
 	[ -z "$$p" ] || { [ "$$p" -ge 1 ] && [ "$$p" -le 500000 ]; } 2>/dev/null || { echo "PINMAX must be 1 to 500000"; exit 1; }; \
 	[ -z "$$t" ] || [ "$$t" = 0 ] || { [ "$$t" -ge 1514 ] && [ "$$t" -le 1000000 ]; } 2>/dev/null || { echo "TUNMAX must be 0 or 1514 to 1000000"; exit 1; }; \
-	for kv in $(foreach k,PERF USERNS MODULE NETFILTER TC PIN SOCKOPT MPTCP IPSEC IPV6 GRO CHROOT TUN ULP PACKET SYSCTL,$(if $($(k)),$(k)=$($(k)))); do \
+	for kv in $(foreach k,PERF USERNS MODULE NETFILTER TC PIN SOCKOPT MPTCP IPSEC IPV6 GRO CHROOT TUN ULP PACKET SYSCTL LINK,$(if $($(k)),$(k)=$($(k)))); do \
 	  sed -i "/^$${kv%%=*}=/d" $(CONF); echo "$$kv" >> $(CONF); done
 	@$(if $(PINMAX),sed -i '/^PINMAX=/d' $(CONF); echo 'PINMAX=$(PINMAX)' >> $(CONF))
 	@$(if $(TUNMAX),sed -i '/^TUNMAX=/d' $(CONF); echo 'TUNMAX=$(TUNMAX)' >> $(CONF))
@@ -76,7 +76,7 @@ set:
 	@$(MAKE) --no-print-directory status
 
 status:
-	@grep -E '^(PERF|USERNS|MODULE|NETFILTER|TC|PIN|PINMAX|TUNMAX|SOCKOPT|MPTCP|IPSEC|IPV6|GRO|CHROOT|TUN|ULP|PACKET|SYSCTL|MAILTO)=' $(CONF)
+	@grep -E '^(PERF|USERNS|MODULE|NETFILTER|TC|PIN|PINMAX|TUNMAX|SOCKOPT|MPTCP|IPSEC|IPV6|GRO|CHROOT|TUN|ULP|PACKET|SYSCTL|LINK|MAILTO)=' $(CONF)
 	@echo "service: $$(systemctl is-active lsm-guard) $$([ -e /run/lsm-guard.ready ] && echo attached || echo 'NOT attached')"
 	@[ ! -s /run/lsm-guard.problems ] || sed 's/^/PROBLEM: /' /run/lsm-guard.problems
 	@echo "programs pinned in the kernel: $$(find /sys/fs/bpf/lsm-guard -type f 2>/dev/null | wc -l)"

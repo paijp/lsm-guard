@@ -85,6 +85,13 @@ def enter(jail):            # nobody enters a user namespace of its own, perhaps
     nobody()
     check(libc.setns(fd, NEWUSER))
 
+def route_message(body):    # and its answer
+    a = struct.unpack("i", netlink(0, 16, body).recv(8192)[16:20])[0]
+    if a:
+        raise OSError(-a, os.strerror(-a))
+
+LINK = struct.pack("BxHiII", 0, 0, 0, 0, 0)
+NO_KIND = struct.pack("HHHH8s", 16, 18, 12, 1, b"lsmgnone")     # IFLA_LINKINFO, a kind that nobody has
 R = struct.pack("BBBBBBBBI", 10, 64, 0, 0, 254, 3, 0, 1, 0)   # a route without a target
 what = {
     "userns": lambda: check(libc.unshare(NEWUSER)),
@@ -92,6 +99,10 @@ what = {
     # written back as it was
     "sysctl-frag": lambda: rewrite("/proc/sys/net/ipv4/ipfrag_high_thresh"),
     "sysctl-ehash": lambda: rewrite("/proc/sys/net/ipv4/tcp_child_ehash_entries"),
+    "link": lambda: route_message(LINK + NO_KIND),
+    "link-ioctl": lambda: fcntl.ioctl(socket.socket(), 0x89a2, struct.pack("16si20x", b"lsmgnone", 0)),
+    "link-up": lambda: route_message(struct.pack("BxHiII", 0, 0, 1, 1, 1)),
+    "sysctl-lwtunnel": lambda: open("/proc/sys/net/netfilter/nf_hooks_lwtunnel", "r+").close(),
     "sysctl-ipv6": lambda: rewrite("/proc/sys/net/ipv6/conf/lo/disable_ipv6"),
     "sysctl-other": lambda: rewrite("/proc/sys/net/ipv4/ping_group_range"),
     "raw4": lambda: socket.socket(socket.AF_INET, socket.SOCK_RAW, 1),
@@ -137,5 +148,5 @@ except OSError as e:
         sys.exit(13)
     # these requests are not complete: the error that comes from behind the check
     behind = {"zerocopy-receive": 22, "reuseport-filter": 22, "ulp": 2, "route6-ioctl": 3,
-              "anycast": 99, "tun": 5, "tun-napi": 5}
+              "anycast": 99, "link": 95, "link-ioctl": 19, "tun": 5, "tun-napi": 5}
     sys.exit(0 if behind.get(sys.argv[1]) == e.errno else 100)

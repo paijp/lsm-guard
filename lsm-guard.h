@@ -4,7 +4,7 @@
 #define LSM_GUARD_H
 
 enum { T_PERF, T_USERNS, T_MODULE, T_NETFILTER, T_TC, T_PIN, T_SOCKOPT, T_MPTCP,
-       T_IPSEC, T_IPV6, T_GRO, T_CHROOT, T_TUN, T_ULP, T_PACKET, T_SYSCTL, T_MAX };
+       T_IPSEC, T_IPV6, T_GRO, T_CHROOT, T_TUN, T_ULP, T_PACKET, T_SYSCTL, T_LINK, T_MAX };
 /* who is refused: everybody the target is about, only those in a container, only those
  * who are not in one */
 enum { M_OFF, M_WATCH, M_ALL, M_CONTAINER, M_HOST, M_MAX };
