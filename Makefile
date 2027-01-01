@@ -8,18 +8,19 @@ CFLAGS  ?= -O2 -Wall
 ARCH := $(shell uname -m | sed 's/x86_64/x86/; s/aarch64/arm64/')
 
 .DEFAULT_GOAL := help
-.PHONY: help deps build install set status log summary mailtest test uninstall clean
+.PHONY: off help deps build install set status log summary mailtest test uninstall clean
 
 help:
 	@printf "  make install                 build, and start with every target on watch\n"
 	@printf "  make set PERF=block          change a mode, off|watch|block, of\n"
 	@printf "                               PERF USERNS MODULE NETFILTER TC PIN\n"
-	@printf "                               SOCKOPT MPTCP IPSEC IPV6 ETHTOOL CHROOT\n"
+	@printf "                               SOCKOPT MPTCP IPSEC IPV6 GRO CHROOT\n"
 	@printf "  make set MAILTO=you@example  mail on a refusal (at most every 10 min)\n"
 	@printf "                               and when the guard cannot run\n"
 	@printf "  make status | log | summary  summary counts hits\n"
 	@printf "  make test                    try each target harmlessly\n"
 	@printf "  make mailtest                send a test mail to MAILTO\n"
+	@printf "  make off                     stop, and allow everything again\n"
 	@printf "  make uninstall\n"
 
 deps:
@@ -56,7 +57,7 @@ install:
 	@$(MAKE) --no-print-directory status
 
 set:
-	@for kv in $(foreach k,PERF USERNS MODULE NETFILTER TC PIN SOCKOPT MPTCP IPSEC IPV6 ETHTOOL CHROOT,$(if $($(k)),$(k)=$($(k)))); do \
+	@for kv in $(foreach k,PERF USERNS MODULE NETFILTER TC PIN SOCKOPT MPTCP IPSEC IPV6 GRO CHROOT,$(if $($(k)),$(k)=$($(k)))); do \
 	  case $$kv in *=off|*=watch|*=block) ;; *) echo "bad mode: $$kv"; exit 1 ;; esac; \
 	  sed -i "/^$${kv%%=*}=/d" $(CONF); echo "$$kv" >> $(CONF); done
 	@$(if $(PINMAX),sed -i '/^PINMAX=/d' $(CONF); echo 'PINMAX=$(PINMAX)' >> $(CONF))
@@ -66,8 +67,9 @@ set:
 	@$(MAKE) --no-print-directory status
 
 status:
-	@grep -E '^(PERF|USERNS|MODULE|NETFILTER|TC|PIN|PINMAX|SOCKOPT|MPTCP|IPSEC|IPV6|ETHTOOL|CHROOT|MAILTO)=' $(CONF)
+	@grep -E '^(PERF|USERNS|MODULE|NETFILTER|TC|PIN|PINMAX|SOCKOPT|MPTCP|IPSEC|IPV6|GRO|CHROOT|MAILTO)=' $(CONF)
 	@echo "service: $$(systemctl is-active lsm-guard) $$([ -e /run/lsm-guard.ready ] && echo attached || echo 'NOT attached')"
+	@echo "programs pinned in the kernel: $$(find /sys/fs/bpf/lsm-guard -type f 2>/dev/null | wc -l)"
 
 log:
 	@journalctl -u lsm-guard -o short-iso --no-pager | grep LSM-GUARD || true
@@ -84,8 +86,14 @@ mailtest:
 test:
 	@sh selftest.sh
 
+# Stopping the service alone only ends the log and the mail.
+off:
+	systemctl stop lsm-guard.service
+	$(LIB)/lsm-guard release
+
 uninstall:
 	-systemctl disable --now lsm-guard.service
+	-$(LIB)/lsm-guard release
 	rm -rf $(LIB) $(UNIT)/lsm-guard.service $(UNIT)/lsm-guard-down.service $(CONF) /run/lsm-guard.ready /run/lsm-guard.lastmail /run/lsm-guard.lastmail.down
 	systemctl daemon-reload
 clean:

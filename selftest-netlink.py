@@ -1,4 +1,4 @@
-# Exit 0 if the kernel takes the message, 1 if it is refused. Nothing is changed: the
+# Exit 0 if the kernel takes the message, 13 if it is refused. Nothing is changed: the
 # interface in the request does not exist.
 import ctypes, socket, struct, sys
 
@@ -35,4 +35,4 @@ try:
     elif what == "route":
         s.send(msg(RTM_GETLINK))
 except PermissionError:
-    sys.exit(1)
+    sys.exit(13)

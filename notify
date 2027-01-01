@@ -35,7 +35,10 @@ mailed: look at the log as well."
 down)
 	once "$STAMP.down" 3600 || exit 0
 	subj="lsm-guard is NOT running on $HOST"
-	body=$(journalctl -u lsm-guard -o short-iso -n 20 --no-pager)
+	body="Nothing is logged or mailed until it runs again. Programs still refusing in the
+kernel: $(find /sys/fs/bpf/lsm-guard -type f 2>/dev/null | wc -l) (0: everything is allowed).
+
+$(journalctl -u lsm-guard -o short-iso -n 20 --no-pager)"
 	;;
 test)
 	subj="lsm-guard test mail from $HOST"
@@ -44,7 +47,7 @@ test)
 *) exit 2 ;;
 esac
 
-/usr/sbin/sendmail -f "noreply@$HOST" "$MAILTO" <<MAIL
+if ! /usr/sbin/sendmail -f "noreply@$HOST" "$MAILTO" <<MAIL; then
 From: lsm-guard <noreply@$HOST>
 To: $MAILTO
 Subject: $subj
@@ -55,3 +58,6 @@ $body
 
 Check: make status / log / summary
 MAIL
+	logger -t lsm-guard "sendmail failed ($1)"
+	exit 1
+fi

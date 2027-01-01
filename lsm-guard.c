@@ -10,6 +10,8 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
+#include <dirent.h>
+#include <sys/stat.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -20,11 +22,12 @@
 #include "lsm-guard.h"
 #include "lsm-guard.skel.h"
 
+#define PINS   "/sys/fs/bpf/lsm-guard"
 #define READY  "/run/lsm-guard.ready"
 #define NOTIFY "/usr/local/lib/lsm-guard/notify"
 
 static const char *const targets[T_MAX] = { "perf", "userns", "module", "netfilter", "tc", "pin",
-	"sockopt", "mptcp", "ipsec", "ipv6", "ethtool", "chroot" };
+	"sockopt", "mptcp", "ipsec", "ipv6", "gro", "chroot" };
 static const char *const modes[] = { "off", "watch", "block" };
 static volatile sig_atomic_t stop;
 static unsigned long long pinmax = 100000;
@@ -122,6 +125,59 @@ static unsigned long long need(const char *what, int *mode)
 	return addr;
 }
 
+/* remove all pinned programs but those in the directory keep; they stop when unpinned */
+static void release(const char *keep)
+{
+	char dir[300], path[600];
+	struct dirent *d, *f;
+	DIR *top = opendir(PINS), *sub;
+
+	while (top && (d = readdir(top))) {
+		if (d->d_name[0] == '.' || (keep && !strcmp(d->d_name, keep)))
+			continue;
+		snprintf(dir, sizeof(dir), PINS "/%s", d->d_name);
+		sub = opendir(dir);
+		while (sub && (f = readdir(sub))) {
+			if (f->d_name[0] == '.')
+				continue;
+			snprintf(path, sizeof(path), "%s/%s", dir, f->d_name);
+			unlink(path);
+		}
+		if (sub)
+			closedir(sub);
+		rmdir(dir);
+	}
+	if (top)
+		closedir(top);
+	if (!keep)
+		rmdir(PINS);
+}
+
+/* Pin the programs: they go on refusing when this process ends. Those of the process
+ * before are only removed once these are in place, so a restart leaves no gap. */
+static int pin_all(struct lsm_guard_bpf *skel)
+{
+	struct bpf_object_skeleton *s = skel->skeleton;
+	char me[32], path[300];
+	int i, err;
+
+	snprintf(me, sizeof(me), "%lld-%d", (long long)time(NULL), getpid());
+	snprintf(path, sizeof(path), PINS "/%s", me);
+	mkdir(PINS, 0700);
+	if (mkdir(path, 0700))
+		return -errno;
+	for (i = 0; i < s->prog_cnt; i++) {
+		if (!*s->progs[i].link)
+			continue;
+		snprintf(path, sizeof(path), PINS "/%s/%s", me, s->progs[i].name);
+		err = bpf_link__pin(*s->progs[i].link, path);
+		if (err)
+			return err;
+	}
+	release(me);
+	return 0;
+}
+
 static int parse(int argc, char **argv, int *mode)
 {
 	int i, t, m;
@@ -162,8 +218,12 @@ int main(int argc, char **argv)
 	unsigned long long told = 0;
 	int err, i;
 
+	if (argc == 2 && !strcmp(argv[1], "release")) {
+		release(NULL);
+		return 0;
+	}
 	if (parse(argc, argv, mode)) {
-		fprintf(stderr, "usage: lsm-guard TARGET=off|watch|block... [pinmax=1-500000]\n");
+		fprintf(stderr, "usage: lsm-guard TARGET=off|watch|block... [pinmax=1-500000] | release\n");
 		return 2;
 	}
 	setvbuf(stdout, NULL, _IOLBF, 0);
@@ -181,8 +241,8 @@ int main(int argc, char **argv)
 		skel->rodata->pin_max = pinmax;
 		skel->rodata->node_stat = need("vm_node_stat", &mode[T_PIN]);
 	}
-	if (mode[T_ETHTOOL] != M_OFF)
-		skel->rodata->ethtool_family = need("ethtool_genl_family", &mode[T_ETHTOOL]);
+	if (mode[T_GRO] != M_OFF)
+		skel->rodata->ethtool_family = need("ethtool_genl_family", &mode[T_GRO]);
 #define USE(prog, target) bpf_program__set_autoload(skel->progs.prog, mode[target] != M_OFF)
 	USE(on_perf, T_PERF);
 	USE(on_userns, T_USERNS);
@@ -198,9 +258,10 @@ int main(int argc, char **argv)
 	USE(on_ipsec, T_IPSEC);
 	USE(on_ipv6, T_IPV6);
 	USE(on_route6, T_IPV6);
-	USE(on_ethtool, T_ETHTOOL);
-	USE(on_ethtool32, T_ETHTOOL);
-	USE(on_ethtool_nl, T_ETHTOOL);
+	USE(on_ethtool, T_GRO);
+	USE(on_ethtool32, T_GRO);
+	USE(on_ethtool_nl, T_GRO);
+	USE(on_tun, T_GRO);
 	USE(on_enter, T_CHROOT);
 	for (i = 0; i < T_MAX; i++)
 		skel->rodata->mode[i] = mode[i];
@@ -211,6 +272,9 @@ int main(int argc, char **argv)
 		fprintf(stderr, "load/attach failed: %d (is 'bpf' in /sys/kernel/security/lsm?)\n", err);
 		goto out;
 	}
+	err = pin_all(skel);
+	if (err)	/* they still work, but only as long as this process */
+		fprintf(stderr, "cannot pin to " PINS ": %d\n", err);
 	rb = ring_buffer__new(bpf_map__fd(skel->maps.events), on_event, NULL, NULL);
 	if (!rb) {
 		err = -errno;

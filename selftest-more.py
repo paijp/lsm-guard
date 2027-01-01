@@ -1,8 +1,17 @@
-# Try one operation; exit 0 if the kernel takes it, 1 if it is refused.
-import ctypes, os, socket, struct, sys
+# Try one operation. Exit 0 if the kernel takes it, 13 if it is refused, 77 if this
+# machine cannot try it. Nothing outside this process is changed.
+import ctypes, fcntl, os, socket, struct, sys, tempfile, time
+
+libc = ctypes.CDLL(None, use_errno=True)
+NEWUSER = 0x10000000
 
 def option(level, opt, kind=socket.SOCK_STREAM, val=b"\1\0\0\0", family=socket.AF_INET, proto=0):
     socket.socket(family, kind, proto).setsockopt(level, opt, val)
+
+def reuseport_filter():
+    code = ctypes.create_string_buffer(struct.pack("HBBI", 6, 0, 0, 0))      # return 0
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.setsockopt(1, 51, struct.pack("HxxxxxxP", 1, ctypes.addressof(code)))
 
 def netlink(proto, kind, body):
     s = socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, proto)
@@ -19,15 +28,49 @@ def genl_id(name):
         d = d[(n + 3) & ~3:]
 
 def ethtool():
-    import fcntl
-    fcntl.ioctl(socket.socket(), 0x8946, struct.pack("16sP8x", b"lo", ctypes.addressof(ctypes.create_string_buffer(256))))
+    ask = ctypes.create_string_buffer(struct.pack("I", 0x2b), 256)           # is GRO on?
+    fcntl.ioctl(socket.socket(), 0x8946, struct.pack("16sP8x", b"lo", ctypes.addressof(ask)))
+
+def tun(flags):
+    try:
+        f = os.open("/dev/net/tun", os.O_RDWR)
+    except OSError:
+        sys.exit(77)
+    fcntl.ioctl(f, 0x400454CA, struct.pack("16sH22x", b"lsmg%d", 0x1001 | flags))
+    os.write(f, b"\x45" + bytes(19))
+
+def check(r):
+    if r:
+        raise OSError(ctypes.get_errno(), "")
+
+def nobody():
+    os.setgroups([])
+    os.setgid(65534)
+    os.setuid(65534)
+
+def enter(jail):            # nobody enters a user namespace of its own, perhaps from a chroot
+    p = os.fork()
+    if p == 0:
+        nobody()
+        check(libc.unshare(NEWUSER))
+        os.execvp("sleep", ["sleep", "5"])
+    time.sleep(0.5)
+    fd = os.open("/proc/%d/ns/user" % p, os.O_RDONLY)
+    if jail:
+        d = tempfile.mkdtemp()
+        os.chroot(d)
+        os.chdir("/")
+    nobody()
+    check(libc.setns(fd, NEWUSER))
 
 R = struct.pack("BBBBBBBBI", 10, 64, 0, 0, 254, 3, 0, 1, 0)   # a route without a target
 what = {
+    "userns": lambda: check(libc.unshare(NEWUSER)),
     "zerocopy": lambda: option(1, 60),
-    "advice": lambda: option(1, 53),
+    "cnx-advice": lambda: option(1, 53),
     "reuseport-udp": lambda: option(1, 15, socket.SOCK_DGRAM),
     "reuseport-tcp": lambda: option(1, 15),
+    "reuseport-filter": reuseport_filter,
     "multicast": lambda: option(0, 200, socket.SOCK_RAW, proto=2),
     "multicast6": lambda: option(41, 200, socket.SOCK_RAW, family=socket.AF_INET6, proto=58),
     "mptcp": lambda: socket.socket(socket.AF_INET, socket.SOCK_STREAM, 262),
@@ -37,9 +80,18 @@ what = {
     "route4": lambda: netlink(0, 25, b"\2" + R[1:]),
     "ethtool": ethtool,
     "ethtool-netlink": lambda: netlink(16, genl_id(b"ethtool"), struct.pack("BBH", 1, 1, 0)),
+    "tun": lambda: tun(0),
+    "tun-napi": lambda: tun(0x10),
+    "enter": lambda: enter(False),
+    "enter-chroot": lambda: enter(True),
 }[sys.argv[1]]
+if sys.argv[1] == "mptcp":
+    try:
+        open("/proc/sys/net/mptcp/enabled", "w").write("1")      # only in a network namespace of its own
+    except OSError:
+        pass
 try:
     what()
 except OSError as e:
     # any other error comes from behind the check
-    sys.exit(e.errno in (1, 92, 97))
+    sys.exit(13 if e.errno in (1, 92, 97) else 0)

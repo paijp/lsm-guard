@@ -5,16 +5,23 @@ set -u
 cd "$(dirname "$0")" || exit 1
 [ -e /run/lsm-guard.ready ] || { echo "lsm-guard is not running"; exit 1; }
 m() { tr '\0' '\n' <"/proc/$(systemctl show -p MainPID --value lsm-guard)/cmdline" | sed -n "s/^$1=//p"; }
-for t in perf userns module netfilter tc; do
+for t in perf userns module netfilter tc sockopt mptcp ipsec ipv6 gro chroot; do
 	case $(m $t) in off|watch|block) ;; *) echo "cannot read the mode of $t"; exit 1 ;; esac
 done
 bad=0
 # check <what> <want: allowed|refused> <command...>
 check() {
 	what=$1 want=$2; shift 2
-	if "$@" >/dev/null 2>&1; then got=allowed; else got=refused; fi
+	"$@" >/dev/null 2>&1
+	rc=$?
+	case $rc in
+	0) got=allowed ;;
+	13) got=refused ;;
+	77) printf 'skip %-36s cannot be tried here\n' "$what"; return ;;
+	*) got="test failed, $rc" ;;
+	esac
 	[ "$got" = "$want" ] && r=OK || { r=FAIL; bad=1; }
-	printf '%-4s %-34s %s (want %s)\n' "$r" "$what" "$got" "$want"
+	printf '%-4s %-36s %s (want %s)\n' "$r" "$what" "$got" "$want"
 }
 want() { [ "$(m "$1")" = block ] && echo refused || echo allowed; }
 ct() { unshare --pid --fork --mount-proc "$@"; }	# stands in for a container
@@ -23,6 +30,10 @@ install -m 644 selftest-perf.py /run/lsm-guard-perf.py || exit 1
 PERF="python3 /run/lsm-guard-perf.py"
 install -m 644 selftest-netlink.py /run/lsm-guard-netlink.py || exit 1
 NL="python3 /run/lsm-guard-netlink.py"
+install -m 644 selftest-more.py /run/lsm-guard-more.py || exit 1
+MORE="python3 /run/lsm-guard-more.py"
+user() { runuser -u nobody -- "$@"; }
+own() { runuser -u nobody -- unshare -Urn "$@"; }	# in namespaces of its own
 check "perf, host root" allowed $PERF
 # Debian refuses this by itself when perf_event_paranoid is 3 or more; then
 # only "block" says anything about lsm-guard, and not even that for sure.
@@ -32,9 +43,9 @@ else
 	check "perf, host user" "$(want perf)" runuser -u nobody -- $PERF
 fi
 check "perf, container root" "$(want perf)" ct $PERF
-check "userns, host root" allowed unshare -U true
-check "userns, host user" allowed runuser -u nobody -- unshare -U true
-check "userns, container root" "$(want userns)" ct unshare -U true
+check "userns, host root" allowed $MORE userns
+check "userns, host user" allowed runuser -u nobody -- $MORE userns
+check "userns, container root" "$(want userns)" ct $MORE userns
 rm -f /run/lsm-guard-perf.py
 for t in netfilter tc; do
 	check "$t, host root" allowed $NL $t
@@ -46,17 +57,53 @@ check "netfilter-late, container root" "$(want netfilter)" ct $NL netfilter-late
 check "netfilter-late, user in a namespace" "$(want netfilter)" runuser -u nobody -- unshare -Urn $NL netfilter-late
 for t in tc-second tc-many; do check "$t, container root" "$(want tc)" ct $NL $t; done
 check "other route messages, container" allowed ct $NL route
+check "netfilter, host root in a namespace" "$(want netfilter)" unshare -Urn $NL netfilter
 unlink /run/lsm-guard-netlink.py
+for t in zerocopy cnx-advice reuseport-udp reuseport-filter; do
+	check "$t, host root" allowed $MORE $t
+	check "$t, host user" "$(want sockopt)" user $MORE $t
+	check "$t, container root" "$(want sockopt)" ct $MORE $t
+done
+check "reuseport-tcp, host user" allowed user $MORE reuseport-tcp
+check "multicast, host root" allowed unshare -n $MORE multicast
+check "multicast, user in a namespace" "$(want sockopt)" own $MORE multicast
+check "mptcp, host root" allowed unshare -n $MORE mptcp
+check "mptcp, user in a namespace" "$(want mptcp)" own $MORE mptcp
+check "ipsec, host root" allowed $MORE ipsec
+check "ipsec, user in a namespace" "$(want ipsec)" own $MORE ipsec
+check "ipsec, container root" "$(want ipsec)" ct $MORE ipsec
+if $MORE ipv6; then
+	check "multicast6, user in a namespace" "$([ "$(m ipv6)" = block ] && echo refused || want sockopt)" own $MORE multicast6
+	check "ipv6, host user" allowed user $MORE ipv6
+	for t in ipv6 route6; do check "$t, user in a namespace" "$(want ipv6)" own $MORE $t; done
+	check "route4, user in a namespace" allowed own $MORE route4
+else
+	echo "skip ipv6: this kernel runs without it"
+fi
+check "ethtool, host user" allowed user $MORE ethtool
+for t in ethtool ethtool-netlink; do check "$t, user in a namespace" "$(want gro)" own $MORE $t; done
+if [ -d /sys/module/tun ]; then
+	check "tun, user in a namespace" allowed own $MORE tun
+	check "tun-napi, user in a namespace" "$(want gro)" own $MORE tun-napi
+else
+	echo "skip tun: not loaded"
+fi
+check "enter a user namespace" allowed $MORE enter
+check "enter one from a chroot" "$(want chroot)" $MORE enter-chroot
+unlink /run/lsm-guard-more.py
 # An address family nobody has: socket() asks for net-pf-27 and fails either
 # way, so look at the log instead of the result.
 if [ "$(m module)" != off ]; then
-	since=$(date '+%F %T')
-	ct python3 -c 'import socket
+	[ "$(m module)" = block ] && w=blocked || w=seen
+	for who in container host; do
+		since=$(date '+%F %T')
+		[ $who = container ] && run=ct || run=user
+		$run python3 -c 'import socket
 try: socket.socket(27, 3, 0)
 except OSError: pass'
-	sleep 2
-	[ "$(m module)" = block ] && w=blocked || w=seen
-	if journalctl -u lsm-guard -o cat --since "$since" | grep -q "$w module .*module=net-pf-27"; then r=OK; else r=FAIL; bad=1; fi
-	printf '%-4s %-34s (want %s in the log)\n' "$r" "module, container root" "$w"
+		sleep 2
+		if journalctl -u lsm-guard -o cat --since "$since" | grep -q "$w module from=$who .*module=net-pf-27"; then r=OK; else r=FAIL; bad=1; fi
+		printf '%-4s %-36s (want %s in the log)\n' "$r" "module, $who" "$w"
+	done
 fi
 exit $bad

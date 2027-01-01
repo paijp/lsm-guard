@@ -12,7 +12,7 @@
 //   mptcp   opening an MPTCP socket, by anyone but root on the host
 //   ipsec   IPsec (xfrm) settings, by anyone but root on the host
 //   ipv6    IPv6 sockets and routes, inside a user namespace of one's own
-//   ethtool ethtool requests, inside a user namespace of one's own
+//   gro     what turns on receive offload (GRO), inside a user namespace of one's own
 //   chroot  entering a user namespace while in a chroot
 //   pin     pinning pages of memory (direct I/O and the like) while too many are
 //           pinned already; block kills the program
@@ -31,7 +31,7 @@
 #define NETLINK_ROUTE 0
 #define NETLINK_NETFILTER 12
 #define MAX_MSGS 64		/* in one send(); more are refused, not skipped */
-#define EVENTS_PER_SEC 50	/* a container must not be able to flood the journal */
+#define EVENTS_PER_SEC 20	/* of each target: nobody must be able to flood the journal */
 
 const volatile int mode[T_MAX];	/* set by the loader before load */
 
@@ -40,7 +40,7 @@ struct {
 	__uint(max_entries, 256 * 1024);
 } events SEC(".maps");
 
-__u64 window, in_window;
+__u64 window[T_MAX], in_window[T_MAX];
 __u64 dropped;
 
 static __always_inline int in_container(void)
@@ -50,15 +50,15 @@ static __always_inline int in_container(void)
 	return BPF_CORE_READ(t, thread_pid, level) > 0;
 }
 
-static __always_inline int may_report(void)
+static __always_inline int may_report(int target)
 {
 	__u64 sec = bpf_ktime_get_ns() / 1000000000ULL;
 
-	if (window != sec) {	/* racy, but only the rate depends on it */
-		window = sec;
-		in_window = 0;
+	if (window[target] != sec) {	/* racy, but only the rate depends on it */
+		window[target] = sec;
+		in_window[target] = 0;
 	}
-	if (__sync_fetch_and_add(&in_window, 1) < EVENTS_PER_SEC)
+	if (__sync_fetch_and_add(&in_window[target], 1) < EVENTS_PER_SEC)
 		return 1;
 	__sync_fetch_and_add(&dropped, 1);
 	return 0;
@@ -71,7 +71,7 @@ static __always_inline int hit(int target, int container, const char *arg, __u32
 	struct task_struct *t;
 	struct lg_event *e;
 
-	if (may_report()) {
+	if (may_report(target)) {
 		e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
 		if (e) {
 			t = bpf_get_current_task_btf();
@@ -95,9 +95,17 @@ static __always_inline int hit(int target, int container, const char *arg, __u32
 	return refuse ? -EPERM : 0;
 }
 
+/* A user namespace that is not the first one: whoever made it has rights in it. */
+static __always_inline int own_userns(void)
+{
+	struct task_struct *t = bpf_get_current_task_btf();
+
+	return BPF_CORE_READ(t, cred, user_ns, level) > 0;
+}
+
 static __always_inline int host_root(int container)
 {
-	return !container && (__u32)bpf_get_current_uid_gid() == 0;
+	return !container && (__u32)bpf_get_current_uid_gid() == 0 && !own_userns();
 }
 
 /* The arguments of this hook differ between kernel versions; none are used. */
@@ -106,9 +114,7 @@ int on_perf(void *ctx)
 {
 	int c = in_container();
 
-	if (!c && (__u32)bpf_get_current_uid_gid() == 0)
-		return 0;
-	return hit(T_PERF, c, 0, 0);
+	return host_root(c) ? 0 : hit(T_PERF, c, 0, 0);
 }
 
 SEC("lsm/userns_create")
@@ -134,7 +140,7 @@ static __always_inline int no_concern(int container)
 {
 	struct task_struct *t = bpf_get_current_task_btf();
 
-	if (!container && (__u32)bpf_get_current_uid_gid() == 0)
+	if (host_root(container))
 		return 1;
 	return !(BPF_CORE_READ(t, cred, cap_effective.val) & (1ULL << CAP_NET_ADMIN));
 }
@@ -238,14 +244,6 @@ int BPF_PROG(on_pin_remote, struct mm_struct *mm, unsigned long start, unsigned 
 SEC("fentry/pin_user_pages_unlocked")
 int BPF_PROG(on_pin_unlocked, unsigned long start, unsigned long nr) { return pinning(nr); }
 
-/* A user namespace that is not the first one: whoever made it has rights in it. */
-static __always_inline int own_userns(void)
-{
-	struct task_struct *t = bpf_get_current_task_btf();
-
-	return BPF_CORE_READ(t, cred, user_ns, level) > 0;
-}
-
 static __always_inline int bad_option(int level, int opt, int udp)
 {
 	if (level == 1)		/* SOL_SOCKET */
@@ -345,7 +343,8 @@ int BPF_PROG(on_route6, struct sock *sk, struct sk_buff *skb)
 	return has_message(skb, 24, 25, 10) ? hit(T_IPV6, in_container(), 0, 0) : 0;
 }
 
-/* ethtool has two ways in: an ioctl and a generic netlink family. What the ioctl asks
+/* Receive offload is turned on with ethtool, or by opening tun in NAPI mode.
+ * ethtool has two ways in: an ioctl and a generic netlink family. What the ioctl asks
  * for is in the memory of the program, which can change it after a check, so all of it
  * is refused. */
 const volatile __u64 ethtool_family;	/* address of ethtool_genl_family, set by the loader */
@@ -355,7 +354,7 @@ int BPF_PROG(on_ethtool, struct file *file, unsigned int cmd)
 {
 	if (cmd != 0x8946 || !own_userns())	/* SIOCETHTOOL */
 		return 0;
-	return hit(T_ETHTOOL, in_container(), 0, 0);
+	return hit(T_GRO, in_container(), 0, 0);
 }
 
 SEC("lsm/file_ioctl_compat")
@@ -363,7 +362,7 @@ int BPF_PROG(on_ethtool32, struct file *file, unsigned int cmd)
 {
 	if (cmd != 0x8946 || !own_userns())
 		return 0;
-	return hit(T_ETHTOOL, in_container(), 0, 0);
+	return hit(T_GRO, in_container(), 0, 0);
 }
 
 SEC("lsm/netlink_send")
@@ -374,7 +373,31 @@ int BPF_PROG(on_ethtool_nl, struct sock *sk, struct sk_buff *skb)
 	if (sk->sk_protocol != 16 || !own_userns())	/* NETLINK_GENERIC */
 		return 0;
 	id = BPF_CORE_READ((struct genl_family *)ethtool_family, id);
-	return has_message(skb, id, id, 0) ? hit(T_ETHTOOL, in_container(), 0, 0) : 0;
+	return has_message(skb, id, id, 0) ? hit(T_GRO, in_container(), 0, 0) : 0;
+}
+
+/* The mode of tun is asked for in the memory of the program as well. So let it have the
+ * mode, and refuse to send anything through it: the kernel's own note of the mode
+ * cannot be changed. If tun was not loaded when lsm-guard started, its structure is not
+ * known, and sending is refused in any mode. */
+struct tun_file {
+	bool napi_enabled;
+} __attribute__((preserve_access_index));
+
+SEC("lsm/file_permission")
+int BPF_PROG(on_tun, struct file *file, int mask)
+{
+	struct inode *inode = file->f_inode;
+	struct tun_file *tun;
+
+	/* writing (2) to the character device 10:200, /dev/net/tun */
+	if (inode->i_rdev != (10 << 20 | 200) || !(mask & 2) ||
+	    (inode->i_mode & 0170000) != 0020000 || !own_userns())
+		return 0;
+	tun = file->private_data;
+	if (bpf_core_field_exists(tun->napi_enabled) && !BPF_CORE_READ(tun, napi_enabled))
+		return 0;
+	return hit(T_GRO, in_container(), 0, 0);
 }
 
 /* Is the root directory of this task another one than that of its mount namespace?
