@@ -258,6 +258,7 @@ int main(int argc, char **argv)
 	USE(on_pin_remote, T_PIN);
 	USE(on_pin_unlocked, T_PIN);
 	USE(on_sockopt, T_SOCKOPT);
+	USE(on_getsockopt, T_SOCKOPT);
 	USE(on_mptcp, T_MPTCP);
 	USE(on_ipsec, T_IPSEC);
 	USE(on_ipv6, T_IPV6);

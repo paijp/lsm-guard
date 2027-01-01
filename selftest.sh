@@ -59,7 +59,7 @@ for t in tc-second tc-many; do check "$t, container root" "$(want tc)" ct $NL $t
 check "other route messages, container" allowed ct $NL route
 check "netfilter, host root in a namespace" "$(want netfilter)" unshare -Urn $NL netfilter
 unlink /run/lsm-guard-netlink.py
-for t in zerocopy cnx-advice reuseport-udp reuseport-filter; do
+for t in zerocopy zerocopy-receive cnx-advice reuseport-udp reuseport-filter; do
 	check "$t, host root" allowed $MORE $t
 	check "$t, host user" "$(want sockopt)" user $MORE $t
 	check "$t, container root" "$(want sockopt)" ct $MORE $t

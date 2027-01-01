@@ -84,6 +84,7 @@ what = {
     "sysctl-other": lambda: rewrite("/proc/sys/net/ipv4/ping_group_range"),
     "xdp": lambda: socket.socket(44, socket.SOCK_RAW, 0),
     "packet": lambda: socket.socket(17, socket.SOCK_RAW, 0),
+    "zerocopy-receive": lambda: socket.socket().getsockopt(6, 35, 64),
     "zerocopy": lambda: option(1, 60),
     "cnx-advice": lambda: option(1, 53),
     "reuseport-udp": lambda: option(1, 15, socket.SOCK_DGRAM),

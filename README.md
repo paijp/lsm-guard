@@ -52,7 +52,7 @@ targets. v0.1.0 does not have `netfilter=` and `tc=` there.
 | `tc` | changing traffic control (`tc`) | everyone except root on the host |
 | `pin` (prototype, not released) | pinning too many pages of memory; the program is killed | everyone, root on the host included |
 | `ulp` | attaching another protocol to a TCP socket (`TCP_ULP`: espintcp, tls, smc) | everyone except root on the host |
-| `sockopt` (prototype) | socket options: zero copy, `SO_CNX_ADVICE`, filters for `SO_REUSEPORT`, `SO_REUSEPORT` for UDP, multicast routing | everyone except root on the host; services on the host with `CAP_NET_BIND_SERVICE`, such as `named`, may share UDP ports |
+| `sockopt` (prototype) | socket options: zero copy when sending and receiving, `SO_CNX_ADVICE`, filters for `SO_REUSEPORT`, `SO_REUSEPORT` for UDP, multicast routing | everyone except root on the host; services on the host with `CAP_NET_BIND_SERVICE`, such as `named`, may share UDP ports |
 | `mptcp` (prototype) | opening an MPTCP socket | everyone except root on the host |
 | `ipsec` (prototype) | IPsec (xfrm) settings | everyone except root on the host |
 | `ipv6` (prototype) | IPv6 sockets (in a container only raw ones), and changing IPv6 routes | whoever is in a user namespace of its own |
@@ -97,7 +97,7 @@ lsm-guard.** No exploit was run; that an operation is refused was tested.
 
 | Target | CVEs |
 |---|---|
-| `sockopt` | CVE-2026-143210, 143203, 143219, 146253, 157841, 143272 |
+| `sockopt` | CVE-2026-143152 (with `ulp`), 143210, 143203, 143219, 146253, 157841, 143272 |
 | `ipv6` | CVE-2026-143272, 143348 |
 | `ipsec` | CVE-2026-146151, 146153 |
 | `gro`, `module` | CVE-2026-161656, 143201, 143136, 143137: only from inside a namespace. Against packets from outside, turn GRO off on the network card |

@@ -275,6 +275,19 @@ int BPF_PROG(on_sockopt, struct socket *sock, int level, int opt)
 	return host_root(c) ? 0 : hit(T_SOCKOPT, c, 0, level << 16 | opt);
 }
 
+/* TCP_ZEROCOPY_RECEIVE maps received data instead of copying it, and is asked for with
+ * getsockopt(). */
+SEC("lsm/socket_getsockopt")
+int BPF_PROG(on_getsockopt, struct socket *sock, int level, int opt)
+{
+	int c;
+
+	if (level != 6 || opt != 35)	/* IPPROTO_TCP */
+		return 0;
+	c = in_container();
+	return host_root(c) ? 0 : hit(T_SOCKOPT, c, 0, level << 16 | opt);
+}
+
 /* TCP_ULP hands a TCP connection to another part of the kernel: espintcp (IPsec over
  * TCP), tls (kTLS), smc. The name is in the memory of the program, which can change it
  * after a check, so all of them are refused. */
