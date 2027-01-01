@@ -112,17 +112,21 @@ int BPF_PROG(on_module, char *name)
 }
 
 /* Rights in a user namespace do not count here: only root on the host may.
- * Who has no CAP_NET_ADMIN in any namespace at this moment is refused by the
- * kernel itself (netlink_net_capable checks the sender), so there is nothing to
- * report. This holds when sending, not when opening the socket: that check is
- * skipped for messages with an explicit address. */
-static __always_inline int no_concern(int container)
+ * In the first user namespace, who has no CAP_NET_ADMIN at this moment is refused by the
+ * kernel itself (netlink_net_capable checks the sender), so there is nothing to report.
+ * This holds when sending, not when opening the socket: that check is skipped for
+ * messages with an explicit address. It does not hold for a network namespace that
+ * belongs to another user namespace: the owner of that one has every right in it, also
+ * from outside, on a socket that was opened inside and passed out. */
+static __always_inline int no_concern(int container, struct sock *sk)
 {
 	struct task_struct *t = bpf_get_current_task_btf();
 
 	if (!container && (__u32)bpf_get_current_uid_gid() == 0)
 		return 1;
-	return !(BPF_CORE_READ(t, cred, cap_effective.val) & (1ULL << CAP_NET_ADMIN));
+	return !BPF_CORE_READ(t, cred, user_ns, level) &&
+	       !BPF_CORE_READ(sk, __sk_common.skc_net.net, user_ns, level) &&
+	       !(BPF_CORE_READ(t, cred, cap_effective.val) & (1ULL << CAP_NET_ADMIN));
 }
 
 SEC("lsm/netlink_send")
@@ -133,7 +137,7 @@ int BPF_PROG(on_netfilter, struct sock *sk, struct sk_buff *skb)
 	if (sk->sk_protocol != NETLINK_NETFILTER)
 		return 0;
 	c = in_container();
-	return no_concern(c) ? 0 : hit(T_NETFILTER, c, 0, 0);
+	return no_concern(c, sk) ? 0 : hit(T_NETFILTER, c, 0, 0);
 }
 
 /* the rtnetlink messages that change qdiscs, classes, filters, actions, chains */
@@ -154,7 +158,7 @@ int BPF_PROG(on_tc, struct sock *sk, struct sk_buff *skb)
 	if (sk->sk_protocol != NETLINK_ROUTE)
 		return 0;
 	c = in_container();
-	if (no_concern(c))
+	if (no_concern(c, sk))
 		return 0;
 	data = skb->data;
 	left = skb->len;

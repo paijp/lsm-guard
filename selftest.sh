@@ -45,6 +45,9 @@ done
 check "netfilter-late, container root" "$(want netfilter)" ct $NL netfilter-late
 check "netfilter-late, user in a namespace" "$(want netfilter)" runuser -u nobody -- unshare -Urn $NL netfilter-late
 for t in tc-second tc-many; do check "$t, container root" "$(want tc)" ct $NL $t; done
+install -m 644 selftest-outside.py /run/lsm-guard-outside.py || exit 1
+for t in netfilter tc; do check "$t, owner from outside" "$(want $t)" runuser -u nobody -- python3 /run/lsm-guard-outside.py $t; done
+unlink /run/lsm-guard-outside.py
 check "other route messages, container" allowed ct $NL route
 unlink /run/lsm-guard-netlink.py
 install -m 644 selftest-ulp.py /run/lsm-guard-ulp.py || exit 1

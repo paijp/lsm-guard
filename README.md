@@ -14,6 +14,8 @@ exploit has been run against lsm-guard.
 - **v0.2.1** (not released yet)
   - New target `ULP`, for CVE-2026-99056 and CVE-2026-80848. After an update it is on
     `watch`; the other settings are kept.
+  - **Security fix** for `NETFILTER` and `TC`: in v0.2.0 a user who can create a user
+    namespace could get past both, by using a socket from outside that was opened inside.
 - **v0.2.0** (2026-12-30)
   - New targets `NETFILTER` (nftables) and `TC` (traffic control), for
     CVE-2026-161715, CVE-2026-157833 and CVE-2026-157714. After an update they are
