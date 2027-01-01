@@ -135,18 +135,29 @@ int BPF_PROG(on_module, char *name)
 	return host_root(c) ? 0 : hit(T_MODULE, c, name, 0);
 }
 
-/* Rights in a user namespace do not count here: only root on the host may.
- * Who has no CAP_NET_ADMIN in any namespace at this moment is refused by the
- * kernel itself (netlink_net_capable checks the sender), so there is nothing to
- * report. This holds when sending, not when opening the socket: that check is
- * skipped for messages with an explicit address. */
-static __always_inline int no_concern(int container)
+/* A network namespace that belongs to a user namespace of somebody's own. The caller need
+ * not be in it: its owner has every right in it from outside too, on a socket or a tun
+ * file that was opened inside and passed out. So look at what is used, not only at who
+ * uses it. */
+static __always_inline int own_net(struct sock *sk)
 {
-	struct task_struct *t = bpf_get_current_task_btf();
+	return BPF_CORE_READ(sk, __sk_common.skc_net.net, user_ns, level) > 0;
+}
 
+static __always_inline int own_ns(struct sock *sk)
+{
+	return !host_root(in_container()) && (own_userns() || own_net(sk));
+}
+
+/* Rights in a user namespace do not count here: only root on the host may. In the first
+ * user namespace the kernel itself refuses who has no CAP_NET_ADMIN
+ * (netlink_net_capable checks the sender), so there is nothing to report. */
+static __always_inline int no_concern(int container, struct sock *sk)
+{
 	if (host_root(container))
 		return 1;
-	return !(BPF_CORE_READ(t, cred, cap_effective.val) & (1ULL << CAP_NET_ADMIN));
+	return !own_userns() && !own_net(sk) &&
+	       !(BPF_CORE_READ(bpf_get_current_task_btf(), cred, cap_effective.val) & (1ULL << CAP_NET_ADMIN));
 }
 
 SEC("lsm/netlink_send")
@@ -157,7 +168,7 @@ int BPF_PROG(on_netfilter, struct sock *sk, struct sk_buff *skb)
 	if (sk->sk_protocol != NETLINK_NETFILTER)
 		return 0;
 	c = in_container();
-	return no_concern(c) ? 0 : hit(T_NETFILTER, c, 0, 0);
+	return no_concern(c, sk) ? 0 : hit(T_NETFILTER, c, 0, 0);
 }
 
 /* the rtnetlink messages that change qdiscs, classes, filters, actions, chains */
@@ -178,7 +189,7 @@ int BPF_PROG(on_tc, struct sock *sk, struct sk_buff *skb)
 	if (sk->sk_protocol != NETLINK_ROUTE)
 		return 0;
 	c = in_container();
-	if (no_concern(c))
+	if (no_concern(c, sk))
 		return 0;
 	data = skb->data;
 	left = skb->len;
@@ -248,13 +259,16 @@ int BPF_PROG(on_pin_remote, struct mm_struct *mm, unsigned long start, unsigned 
 SEC("fentry/pin_user_pages_unlocked")
 int BPF_PROG(on_pin_unlocked, unsigned long start, unsigned long nr) { return pinning(nr); }
 
-static __always_inline int bad_option(int level, int opt, int udp)
+static __always_inline int bad_option(int level, int opt, int protocol)
 {
 	if (level == 1)		/* SOL_SOCKET */
 		return opt == 51 || opt == 52 ||	/* SO_ATTACH_REUSEPORT_CBPF, _EBPF */
 		       opt == 53 ||			/* SO_CNX_ADVICE */
 		       opt == 60 ||			/* SO_ZEROCOPY */
-		       (opt == 15 && udp);		/* SO_REUSEPORT */
+		       (opt == 15 && (protocol == 17 || protocol == 136));	/* SO_REUSEPORT, UDP and UDP-Lite */
+	/* IP_IPSEC_POLICY, IP_XFRM_POLICY, and the same for IPv6 */
+	if ((level == 0 && (opt == 16 || opt == 17)) || (level == 41 && (opt == 34 || opt == 35)))
+		return 1;
 	/* IPPROTO_IP, IPPROTO_IPV6: multicast routing, MRT_BASE and up */
 	return (level == 0 || level == 41) && opt >= 200 && opt <= 212;
 }
@@ -264,7 +278,7 @@ int BPF_PROG(on_sockopt, struct socket *sock, int level, int opt)
 {
 	int c;
 
-	if (!bad_option(level, opt, BPF_CORE_READ(sock, sk, sk_protocol) == 17))
+	if (!bad_option(level, opt, BPF_CORE_READ(sock, sk, sk_protocol)))
 		return 0;
 	c = in_container();
 	/* name servers use SO_REUSEPORT: allow services on the host that were given
@@ -338,7 +352,8 @@ static __always_inline int bad_sysctl(const char *n)
 	       !bpf_strncmp(n, 32, "ip6frag_high_thresh") ||
 	       !bpf_strncmp(n, 32, "nf_conntrack_frag6_high_thresh") ||
 	       !bpf_strncmp(n, 32, "tcp_child_ehash_entries") ||
-	       !bpf_strncmp(n, 32, "tcp_migrate_req");
+	       !bpf_strncmp(n, 32, "tcp_migrate_req") ||
+	       !bpf_strncmp(n, 32, "nf_hooks_lwtunnel");
 }
 
 SEC("lsm/file_open")
@@ -374,7 +389,7 @@ int BPF_PROG(on_ipsec, struct sock *sk, struct sk_buff *skb)
 	if (sk->sk_protocol != 6)	/* NETLINK_XFRM */
 		return 0;
 	c = in_container();
-	return no_concern(c) ? 0 : hit(T_IPSEC, c, 0, 0);
+	return no_concern(c, sk) ? 0 : hit(T_IPSEC, c, 0, 0);
 }
 
 /* 1 if a message has one of two types (and this family, if one is given), or if there
@@ -397,7 +412,7 @@ static __always_inline int has_message(struct sk_buff *skb, __u16 a, __u16 b, __
 		if (h.nlmsg_type == a || h.nlmsg_type == b) {
 			f = 0;
 			bpf_probe_read_kernel(&f, 1, data + sizeof(h));
-			if (!family || f == family)
+			if (!family || f == family || f >= 128)
 				return 1;
 		}
 		step = (h.nlmsg_len + 3) & ~3U;
@@ -412,9 +427,9 @@ static __always_inline int has_message(struct sk_buff *skb, __u16 a, __u16 b, __
 SEC("lsm/netlink_send")
 int BPF_PROG(on_route6, struct sock *sk, struct sk_buff *skb)
 {
-	if (sk->sk_protocol != NETLINK_ROUTE || !own_userns())
+	if (sk->sk_protocol != NETLINK_ROUTE || !own_ns(sk))
 		return 0;
-	/* RTM_NEWROUTE, RTM_DELROUTE */
+	/* RTM_NEWROUTE, RTM_DELROUTE; 128 and up is multicast routing */
 	return has_message(skb, 24, 25, 10) ? hit(T_IPV6, in_container(), 0, 0) : 0;
 }
 
@@ -424,28 +439,44 @@ int BPF_PROG(on_route6, struct sock *sk, struct sk_buff *skb)
  * is refused. */
 const volatile __u64 ethtool_family;	/* address of ethtool_genl_family, set by the loader */
 
-SEC("lsm/file_ioctl")
-int BPF_PROG(on_ethtool, struct file *file, unsigned int cmd)
+static __always_inline int file_type(struct file *file)
 {
-	if (cmd != 0x8946 || !own_userns())	/* SIOCETHTOOL */
-		return 0;
-	return hit(T_GRO, in_container(), 0, 0);
+	return BPF_CORE_READ(file, f_inode, i_mode) & 0170000;
 }
 
-SEC("lsm/file_ioctl_compat")
-int BPF_PROG(on_ethtool32, struct file *file, unsigned int cmd)
+/* the socket of a file, if it is one */
+static __always_inline struct sock *file_sock(struct file *file)
 {
-	if (cmd != 0x8946 || !own_userns())
-		return 0;
-	return hit(T_GRO, in_container(), 0, 0);
+	return file_type(file) == 0140000 ? BPF_CORE_READ((struct socket *)file->private_data, sk) : 0;
 }
+
+static __always_inline int socket_ioctl(struct file *file, unsigned int cmd)
+{
+	struct sock *sk;
+
+	/* SIOCETHTOOL, SIOCADDRT, SIOCDELRT */
+	if (cmd != 0x8946 && cmd != 0x890B && cmd != 0x890C)
+		return 0;
+	sk = file_sock(file);
+	if (!sk || !own_ns(sk))
+		return 0;
+	if (cmd == 0x8946)
+		return mode[T_GRO] ? hit(T_GRO, in_container(), 0, 0) : 0;
+	return mode[T_IPV6] && BPF_CORE_READ(sk, __sk_common.skc_family) == 10 ?
+	       hit(T_IPV6, in_container(), 0, 0) : 0;
+}
+
+SEC("lsm/file_ioctl")
+int BPF_PROG(on_ethtool, struct file *file, unsigned int cmd) { return socket_ioctl(file, cmd); }
+SEC("lsm/file_ioctl_compat")
+int BPF_PROG(on_ethtool32, struct file *file, unsigned int cmd) { return socket_ioctl(file, cmd); }
 
 SEC("lsm/netlink_send")
 int BPF_PROG(on_ethtool_nl, struct sock *sk, struct sk_buff *skb)
 {
 	int id;
 
-	if (sk->sk_protocol != 16 || !own_userns())	/* NETLINK_GENERIC */
+	if (sk->sk_protocol != 16 || !own_ns(sk))	/* NETLINK_GENERIC */
 		return 0;
 	id = BPF_CORE_READ((struct genl_family *)ethtool_family, id);
 	return has_message(skb, id, id, 0) ? hit(T_GRO, in_container(), 0, 0) : 0;
@@ -455,17 +486,26 @@ int BPF_PROG(on_ethtool_nl, struct sock *sk, struct sk_buff *skb)
  * mode, and refuse to send anything through it: the kernel's own note of the mode
  * cannot be changed. If tun was not loaded when lsm-guard started, its structure is not
  * known, and sending is refused in any mode. */
+struct tun_struct {
+	unsigned int flags;
+} __attribute__((preserve_access_index));
 struct tun_file {
+	struct sock sk;
+	struct tun_struct *tun;
 	bool napi_enabled;
 } __attribute__((preserve_access_index));
 
-/* writing (2) to the character device 10:200, /dev/net/tun, in a user namespace of one's own */
+/* /dev/net/tun, character device 10:200, in a namespace of one's own */
+static __always_inline int own_tun(struct file *file)
+{
+	/* the socket is the first member of struct tun_file */
+	return file_type(file) == 0020000 && BPF_CORE_READ(file, f_inode, i_rdev) == (10 << 20 | 200) &&
+	       own_ns((struct sock *)file->private_data);
+}
+
 static __always_inline int writes_tun(struct file *file, int mask)
 {
-	struct inode *inode = BPF_CORE_READ(file, f_inode);
-
-	return (mask & 2) && BPF_CORE_READ(inode, i_rdev) == (10 << 20 | 200) &&
-	       (BPF_CORE_READ(inode, i_mode) & 0170000) == 0020000 && own_userns();
+	return (mask & 2) && own_tun(file);
 }
 
 SEC("lsm/file_permission")
@@ -479,6 +519,21 @@ int BPF_PROG(on_tun, struct file *file, int mask)
 	if (bpf_core_field_exists(tun->napi_enabled) && !BPF_CORE_READ(tun, napi_enabled))
 		return 0;
 	return hit(T_GRO, in_container(), 0, 0);
+}
+
+/* IFF_VNET_HDR: a header before each packet says how to cut it up, and which checksums are
+ * missing. Made for virtual machines; pasta does without. */
+SEC("lsm/file_permission")
+int BPF_PROG(on_tun_header, struct file *file, int mask)
+{
+	struct tun_file *tun;
+
+	if (!writes_tun(file, mask))
+		return 0;
+	tun = file->private_data;
+	if (bpf_core_field_exists(tun->tun) && !(BPF_CORE_READ(tun, tun, flags) & 0x4000))
+		return 0;
+	return hit(T_TUN, in_container(), 0, 1);
 }
 
 /* tun takes packets of any size. The hook that can refuse a write is not told the size;
@@ -528,17 +583,17 @@ int BPF_PROG(on_tun_size, struct file *file, int mask)
 
 /* Changing the link type of a tun device, and the size of the header before each packet.
  * The number of the request is enough, its argument is not looked at. */
-static __always_inline int tun_setting(unsigned int cmd)
+static __always_inline int tun_setting(struct file *file, unsigned int cmd)
 {
-	if ((cmd != 0x400454cd && cmd != 0x400454d8) || !own_userns())
+	if ((cmd != 0x400454cd && cmd != 0x400454d8) || !own_tun(file))
 		return 0;	/* not TUNSETLINK, TUNSETVNETHDRSZ */
 	return hit(T_TUN, in_container(), 0, cmd & 0xff);
 }
 
 SEC("lsm/file_ioctl")
-int BPF_PROG(on_tunset, struct file *file, unsigned int cmd) { return tun_setting(cmd); }
+int BPF_PROG(on_tunset, struct file *file, unsigned int cmd) { return tun_setting(file, cmd); }
 SEC("lsm/file_ioctl_compat")
-int BPF_PROG(on_tunset32, struct file *file, unsigned int cmd) { return tun_setting(cmd); }
+int BPF_PROG(on_tunset32, struct file *file, unsigned int cmd) { return tun_setting(file, cmd); }
 
 /* Is the root directory of this task another one than that of its mount namespace?
  * Goes up from it as /proc/PID/root does (__prepend_path() in fs/d_path.c), from mount

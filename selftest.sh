@@ -106,6 +106,16 @@ if [ -d /sys/module/tun ]; then
 else
 	echo "skip tun: not loaded"
 fi
+install -m 644 selftest-outside.py /run/lsm-guard-outside.py || exit 1
+OUT="python3 /run/lsm-guard-outside.py"
+for t in netfilter:netfilter tc:tc ipsec:ipsec route6:ipv6 ethtool:gro; do
+	check "${t%:*}, owner from outside" "$(want ${t#*:})" user $OUT ${t%:*}
+done
+if [ -d /sys/module/tun ]; then
+	check "tun-write, owner from outside" allowed user $OUT tun-write
+	for t in tun-vnet tun-link; do check "$t, owner from outside" "$(want tun)" user $OUT $t; done
+fi
+unlink /run/lsm-guard-outside.py
 check "enter a user namespace" allowed $MORE enter
 check "enter one from a chroot" "$(want chroot)" $MORE enter-chroot
 unlink /run/lsm-guard-more.py

@@ -271,8 +271,9 @@ int main(int argc, char **argv)
 	USE(on_ipsec, T_IPSEC);
 	USE(on_ipv6, T_IPV6);
 	USE(on_route6, T_IPV6);
-	USE(on_ethtool, T_GRO);
-	USE(on_ethtool32, T_GRO);
+	/* these two serve both targets */
+	bpf_program__set_autoload(skel->progs.on_ethtool, mode[T_GRO] || mode[T_IPV6]);
+	bpf_program__set_autoload(skel->progs.on_ethtool32, mode[T_GRO] || mode[T_IPV6]);
 	USE(on_ethtool_nl, T_GRO);
 	USE(on_tun, T_GRO);
 	USE(on_enter, T_CHROOT);
@@ -280,6 +281,7 @@ int main(int argc, char **argv)
 	USE(on_tunset32, T_TUN);
 	USE(on_write_size, T_TUN);
 	USE(on_tun_size, T_TUN);
+	USE(on_tun_header, T_TUN);
 	skel->rodata->tun_max = tunmax;
 	USE(on_ulp, T_ULP);
 	USE(on_packet, T_PACKET);
