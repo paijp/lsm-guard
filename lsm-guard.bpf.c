@@ -459,20 +459,71 @@ struct tun_file {
 	bool napi_enabled;
 } __attribute__((preserve_access_index));
 
+/* writing (2) to the character device 10:200, /dev/net/tun, in a user namespace of one's own */
+static __always_inline int writes_tun(struct file *file, int mask)
+{
+	struct inode *inode = BPF_CORE_READ(file, f_inode);
+
+	return (mask & 2) && BPF_CORE_READ(inode, i_rdev) == (10 << 20 | 200) &&
+	       (BPF_CORE_READ(inode, i_mode) & 0170000) == 0020000 && own_userns();
+}
+
 SEC("lsm/file_permission")
 int BPF_PROG(on_tun, struct file *file, int mask)
 {
-	struct inode *inode = file->f_inode;
 	struct tun_file *tun;
 
-	/* writing (2) to the character device 10:200, /dev/net/tun */
-	if (inode->i_rdev != (10 << 20 | 200) || !(mask & 2) ||
-	    (inode->i_mode & 0170000) != 0020000 || !own_userns())
+	if (!writes_tun(file, mask))
 		return 0;
 	tun = file->private_data;
 	if (bpf_core_field_exists(tun->napi_enabled) && !BPF_CORE_READ(tun, napi_enabled))
 		return 0;
 	return hit(T_GRO, in_container(), 0, 0);
+}
+
+/* tun takes packets of any size. The hook that can refuse a write is not told the size;
+ * the function around it is: rw_verify_area() calls security_file_permission(). So note
+ * the size there, and use it right after. By then the kernel has its own copy of the
+ * size. What is written is still in the memory of the program, which can change it, so
+ * there is no point in looking at that. */
+const volatile __u64 tun_max;	/* 0: no limit */
+
+struct {
+	__uint(type, BPF_MAP_TYPE_TASK_STORAGE);
+	__uint(map_flags, BPF_F_NO_PREALLOC);
+	__type(key, int);
+	__type(value, __u64);	/* size + 1, 0 if not known */
+} tun_size SEC(".maps");
+
+SEC("fentry/rw_verify_area")
+int BPF_PROG(on_write_size, int rw, struct file *file, const loff_t *pos, size_t count)
+{
+	__u64 *size;
+
+	if (rw != 1 || !writes_tun(file, 2))	/* WRITE */
+		return 0;
+	size = bpf_task_storage_get(&tun_size, bpf_get_current_task_btf(), 0, BPF_LOCAL_STORAGE_GET_F_CREATE);
+	if (size)
+		*size = count + 1;
+	return 0;
+}
+
+SEC("lsm/file_permission")
+int BPF_PROG(on_tun_size, struct file *file, int mask)
+{
+	__u64 *note, size = 0;
+
+	if (!tun_max || !writes_tun(file, mask))
+		return 0;
+	note = bpf_task_storage_get(&tun_size, bpf_get_current_task_btf(), 0, 0);
+	if (note) {
+		size = *note;
+		*note = 0;
+	}
+	if (size && size - 1 <= tun_max)
+		return 0;
+	/* ENOBUFS: pasta takes it for a lost packet, and ends at other errors */
+	return hit(T_TUN, in_container(), 0, size > 0x7fffffff ? 0x7fffffff : size ? size - 1 : 0) ? -105 : 0;
 }
 
 /* Changing the link type of a tun device, and the size of the header before each packet.

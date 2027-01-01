@@ -14,7 +14,8 @@ struct lg_event {
 	__u32 uid;		/* in the host's user namespace */
 	__u32 container;	/* 1: in a PID namespace of its own */
 	__u32 msg;		/* T_TC: the rtnetlink message type; T_PIN: pages pinned + asked for;
-				 * T_SOCKOPT: level << 16 | option */
+				 * T_SOCKOPT: level << 16 | option;
+				 * T_TUN: the request, or the size if over 255 */
 	char comm[16];
 	char host[32];		/* UTS host name of the caller */
 	char arg[56];		/* T_MODULE: the module asked for */

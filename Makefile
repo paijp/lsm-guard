@@ -61,13 +61,14 @@ set:
 	  case $$kv in *=off|*=watch|*=block) ;; *) echo "bad mode: $$kv"; exit 1 ;; esac; \
 	  sed -i "/^$${kv%%=*}=/d" $(CONF); echo "$$kv" >> $(CONF); done
 	@$(if $(PINMAX),sed -i '/^PINMAX=/d' $(CONF); echo 'PINMAX=$(PINMAX)' >> $(CONF))
+	@$(if $(TUNMAX),sed -i '/^TUNMAX=/d' $(CONF); echo 'TUNMAX=$(TUNMAX)' >> $(CONF))
 	@$(if $(MAILTO),sed -i '/^MAILTO=/d' $(CONF); echo 'MAILTO=$(MAILTO)' >> $(CONF))
 	systemctl reset-failed lsm-guard.service 2>/dev/null || true
 	systemctl restart lsm-guard.service
 	@$(MAKE) --no-print-directory status
 
 status:
-	@grep -E '^(PERF|USERNS|MODULE|NETFILTER|TC|PIN|PINMAX|SOCKOPT|MPTCP|IPSEC|IPV6|GRO|CHROOT|TUN|ULP|PACKET|SYSCTL|MAILTO)=' $(CONF)
+	@grep -E '^(PERF|USERNS|MODULE|NETFILTER|TC|PIN|PINMAX|TUNMAX|SOCKOPT|MPTCP|IPSEC|IPV6|GRO|CHROOT|TUN|ULP|PACKET|SYSCTL|MAILTO)=' $(CONF)
 	@echo "service: $$(systemctl is-active lsm-guard) $$([ -e /run/lsm-guard.ready ] && echo attached || echo 'NOT attached')"
 	@echo "programs pinned in the kernel: $$(find /sys/fs/bpf/lsm-guard -type f 2>/dev/null | wc -l)"
 

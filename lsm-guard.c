@@ -30,7 +30,7 @@ static const char *const targets[T_MAX] = { "perf", "userns", "module", "netfilt
 	"sockopt", "mptcp", "ipsec", "ipv6", "gro", "chroot", "tun", "ulp", "packet", "sysctl" };
 static const char *const modes[] = { "off", "watch", "block" };
 static volatile sig_atomic_t stop;
-static unsigned long long pinmax = 100000;
+static unsigned long long pinmax = 100000, tunmax;
 
 static void on_signal(int sig) { (void)sig; stop = 1; }
 
@@ -87,7 +87,7 @@ static int on_event(void *ctx, void *data, size_t len)
 	if (e.target == T_SYSCTL)
 		printf(" setting=%s", clean(e.arg, sizeof(e.arg)));
 	if (e.target == T_TUN)
-		printf(" request=%u", e.msg);
+		printf(e.msg > 255 ? " size=%u" : " request=%u", e.msg);
 	if (e.target == T_TC)
 		printf(" msg=%u", e.msg);
 	if (e.target == T_SOCKOPT)
@@ -202,6 +202,14 @@ static int parse(int argc, char **argv, int *mode)
 				return -1;
 			continue;
 		}
+		if (len == 6 && !strncmp(argv[i], "tunmax", 6)) {
+			char *end;
+
+			tunmax = strtoull(eq + 1, &end, 10);
+			if (*end || (tunmax && tunmax < 1514))
+				return -1;
+			continue;
+		}
 		for (t = 0; t < T_MAX; t++)
 			if (strlen(targets[t]) == len && !strncmp(argv[i], targets[t], len))
 				break;
@@ -227,7 +235,7 @@ int main(int argc, char **argv)
 		return 0;
 	}
 	if (parse(argc, argv, mode)) {
-		fprintf(stderr, "usage: lsm-guard TARGET=off|watch|block... [pinmax=1-500000] | release\n");
+		fprintf(stderr, "usage: lsm-guard TARGET=off|watch|block... [pinmax=1-500000] [tunmax=0|1514-] | release\n");
 		return 2;
 	}
 	setvbuf(stdout, NULL, _IOLBF, 0);
@@ -270,6 +278,9 @@ int main(int argc, char **argv)
 	USE(on_enter, T_CHROOT);
 	USE(on_tunset, T_TUN);
 	USE(on_tunset32, T_TUN);
+	USE(on_write_size, T_TUN);
+	USE(on_tun_size, T_TUN);
+	skel->rodata->tun_max = tunmax;
 	USE(on_ulp, T_ULP);
 	USE(on_packet, T_PACKET);
 	USE(on_sysctl, T_SYSCTL);
