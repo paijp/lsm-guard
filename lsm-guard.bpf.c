@@ -287,28 +287,24 @@ int BPF_PROG(on_pin_remote, struct mm_struct *mm, unsigned long start, unsigned 
 SEC("fentry/pin_user_pages_unlocked")
 int BPF_PROG(on_pin_unlocked, unsigned long start, unsigned long nr) { return pin_ask(nr); }
 
-SEC("fexit/pin_user_pages_fast")
-int BPF_PROG(got_pin_fast, unsigned long start, int nr, unsigned int flags, struct page **pages, int got)
+/* The argument "pages" may not be read directly, it is a pointer to pointers. */
+static __always_inline int pin_end(void *ctx, int pages_arg, int short_ret)
 {
-	return pin_got(pages, got);
+	__u64 pages = 0, got = 0;
+
+	if (bpf_get_func_arg(ctx, pages_arg, &pages) || bpf_get_func_ret(ctx, &got))
+		return 0;
+	return pin_got((struct page **)pages, short_ret ? (int)got : (long)got);
 }
-SEC("fexit/pin_user_pages")
-int BPF_PROG(got_pin, unsigned long start, unsigned long nr, unsigned int flags, struct page **pages, long got)
-{
-	return pin_got(pages, got);
-}
-SEC("fexit/pin_user_pages_remote")
-int BPF_PROG(got_pin_remote, struct mm_struct *mm, unsigned long start, unsigned long nr,
-	     unsigned int flags, struct page **pages, int *locked, long got)
-{
-	return pin_got(pages, got);
-}
-SEC("fexit/pin_user_pages_unlocked")
-int BPF_PROG(got_pin_unlocked, unsigned long start, unsigned long nr, struct page **pages,
-	     unsigned int flags, long got)
-{
-	return pin_got(pages, got);
-}
+
+SEC("fexit/pin_user_pages_fast")	/* start, nr, flags, pages */
+int got_pin_fast(void *ctx) { return pin_end(ctx, 3, 1); }
+SEC("fexit/pin_user_pages")		/* start, nr, flags, pages */
+int got_pin(void *ctx) { return pin_end(ctx, 3, 0); }
+SEC("fexit/pin_user_pages_remote")	/* mm, start, nr, flags, pages, locked */
+int got_pin_remote(void *ctx) { return pin_end(ctx, 4, 0); }
+SEC("fexit/pin_user_pages_unlocked")	/* start, nr, pages, flags */
+int got_pin_unlocked(void *ctx) { return pin_end(ctx, 2, 0); }
 
 static __always_inline int bad_option(int level, int opt, int protocol)
 {

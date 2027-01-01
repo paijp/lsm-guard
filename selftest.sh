@@ -4,6 +4,7 @@
 set -u
 cd "$(dirname "$0")" || exit 1
 [ -e /run/lsm-guard.ready ] || { echo "lsm-guard is not running"; exit 1; }
+sleep 1	# after a restart the programs of before refuse a little longer
 m() { tr '\0' '\n' <"/proc/$(systemctl show -p MainPID --value lsm-guard)/cmdline" | sed -n "s/^$1=//p"; }
 for t in perf userns module netfilter tc pin sockopt mptcp ipsec ipv6 gro chroot tun ulp packet sysctl; do
 	case $(m $t) in off|watch|block|blockall|blockcontainer|blockhost) ;; *) echo "cannot read the mode of $t"; exit 1 ;; esac
