@@ -48,8 +48,12 @@ hours, and nobody but the author has reviewed them.
 Unfixed in RHEL 10 on 2027-01-01. 280 CVEs were judged one by one from their
 descriptions and the source. Left to look at, in this order:
 
-- CVE-2026-143347 (receive memory of TCP, one connection fails) and 157697 (overlayfs,
-  copies files of others): no target, the effect looks small.
+- Looked at, no target needed, by reading the source:
+  - CVE-2026-143347: with `kernel.panic_on_warn=0` a warning, and an error for whoever
+    sends on that connection. It also needs TCP to be short of memory.
+  - CVE-2026-157697: ext4, XFS, Btrfs and tmpfs have no `system.*` attributes besides
+    ACLs, which are checked. What is left is that a file is copied within the container's
+    own storage. With container storage on f2fs, FUSE or NTFS, judge again.
 - CVE-2026-99636, 143234, 146346, 100026: not clear yet whether they apply.
 - CVE-2026-143382, 146167, 143240: made harder, not closed.
 - To judge again, after targets were changed to look at the namespace of what is used:

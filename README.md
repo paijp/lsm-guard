@@ -143,6 +143,7 @@ they help follows from what the attacks need.
 | File | Contents | For |
 |---|---|---|
 | `/etc/sysctl.d/90-kernel-surface.conf` | `net.ipv4.tcp_rmem = 4096 131072 1048576` | CVE-2026-143240: makes it about 11 times harder, does not stop it. A single far away sender gets slower |
+| | `kernel.panic_on_warn = 0` | the default. With 1, CVE-2026-143347 stops the machine; with 0 it is a line in the log and a failed send on one connection |
 | | `net.ipv4.udp_mem = 8192 16384 32768` | CVE-2026-139219: one packet must not reach 65537 sockets at once. Each UDP socket with an unread packet counts as a page of 4 KB at least, so the last number, in pages, must stay well below 65536 |
 | | `kernel.panic = 10` | with `kernel.panic_on_oops = 1`, the default there, the machine reboots after a crash instead of standing still |
 | | `net.mptcp.enabled = 0` | CVE-2026-146163, 143148. The default already; only for the first network namespace |
