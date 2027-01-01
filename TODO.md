@@ -39,7 +39,7 @@ hours, and nobody but the author has reviewed them.
 ## Known gaps, with user namespaces allowed
 
 Unfixed in RHEL 10 on 2027-01-01 and not covered by any target, judged from the
-descriptions only: CVE-2026-139219 and 99835 (packet sockets), 99709 (reassembly of
+descriptions only: CVE-2026-139219 without packet sockets, if that is possible, 99709 (reassembly of
 fragments), 143292 (TCP and the end of a network namespace). CVE-2026-146346 (keys) does
 not depend on a namespace, but it needs a process without a session keyring, and we found
 none that a user can start. Many others have not been looked at.

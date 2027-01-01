@@ -74,6 +74,7 @@ R = struct.pack("BBBBBBBBI", 10, 64, 0, 0, 254, 3, 0, 1, 0)   # a route without 
 what = {
     "userns": lambda: check(libc.unshare(NEWUSER)),
     "ulp": ulp,
+    "packet": lambda: socket.socket(17, socket.SOCK_RAW, 0),
     "zerocopy": lambda: option(1, 60),
     "cnx-advice": lambda: option(1, 53),
     "reuseport-udp": lambda: option(1, 15, socket.SOCK_DGRAM),

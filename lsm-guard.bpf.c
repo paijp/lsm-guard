@@ -13,6 +13,7 @@
 //   mptcp   opening an MPTCP socket, by anyone but root on the host
 //   ipsec   IPsec (xfrm) settings, by anyone but root on the host
 //   ipv6    IPv6 sockets and routes, inside a user namespace of one's own
+//   packet  packet sockets (AF_PACKET), inside a user namespace of one's own
 //   gro     what turns on receive offload (GRO), inside a user namespace of one's own
 //   tun     two rare settings of tun, inside a user namespace of one's own
 //   chroot  entering a user namespace while in a chroot
@@ -305,6 +306,15 @@ int BPF_PROG(on_ipv6, int family, int type, int protocol, int kern)
 	if (kern || family != 10 || !own_userns())	/* AF_INET6 */
 		return 0;
 	return hit(T_IPV6, in_container(), 0, 0) ? -97 : 0;	/* EAFNOSUPPORT */
+}
+
+/* Elsewhere the kernel asks for CAP_NET_RAW itself. */
+SEC("lsm/socket_create")
+int BPF_PROG(on_packet, int family, int type, int protocol, int kern)
+{
+	if (kern || family != 17 || !own_userns())	/* AF_PACKET */
+		return 0;
+	return hit(T_PACKET, in_container(), 0, 0);
 }
 
 SEC("lsm/netlink_send")
