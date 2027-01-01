@@ -54,7 +54,15 @@ descriptions and the source. Left to look at, in this order:
   - CVE-2026-157697: ext4, XFS, Btrfs and tmpfs have no `system.*` attributes besides
     ACLs, which are checked. What is left is that a file is copied within the container's
     own storage. With container storage on f2fs, FUSE or NTFS, judge again.
-- CVE-2026-99636, 143234, 146346, 100026: not clear yet whether they apply.
+- Looked at, cut by targets that are there already:
+  - CVE-2026-99636: this kernel has the faulty function. It needs a packet that lost an
+    outer header without its offsets being set again, which tunnels do. Cut by `MODULE`
+    as long as no tunnel module is loaded. Hosts that use tunnels are not covered.
+  - CVE-2026-143234: needs an IP fragment in a buffer that only TCP uses for sending. TCP
+    sends no fragments; rewriting packets by nftables or tc could make one. Cut by
+    `NETFILTER` and `TC`, if the rules of the host do not rewrite the fragment field.
+  - CVE-2026-100026: needs a `reject` rule in an inet chain at the hook `ingress`. Cut by
+    `NETFILTER`, if the rules of the host have none.
 - CVE-2026-143382, 146167, 143240: made harder, not closed.
 - To judge again, after targets were changed to look at the namespace of what is used:
   CVE-2026-52940, 80840, 98954, 99805, 143136, 143138, 143149, 143201, 143348, 143579,
@@ -64,8 +72,8 @@ descriptions and the source. Left to look at, in this order:
   each cut, which CVEs depend on it alone, what are its side effects, and what remains if
   the other one fails or is not loaded. Remove what does not earn its place.
 
-CVE-2026-146346 (keys) does not depend on a namespace, but it needs a process without a session keyring, and we found
-none that a user can start. Many others have not been looked at.
+CVE-2026-146346 (keys) does not depend on a namespace, but it needs a process without a
+session keyring. Services with `KeyringMode=inherit` start without one; do not use it. Many others have not been looked at.
 
 "Unfixed" means: neither an advisory nor an entry in the changelog of the kernel. Red
 Hat's CVE pages alone are not enough, they can lag behind by months.
