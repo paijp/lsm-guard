@@ -11,6 +11,13 @@ exploit has been run against lsm-guard.
 
 ## Changes
 
+- **Not released** (prototype, tried on one test server with Rocky Linux 10.3)
+  - New targets `PIN`, `SOCKOPT`, `MPTCP`, `IPSEC`, `IPV6`, `GRO` and `CHROOT`.
+  - `MODULE` covers users on the host too, no longer only containers.
+  - The programs stay in the kernel when the service stops or restarts. To allow
+    everything again: `make off`.
+  - Root on the host counts as a user once it is in a user namespace of its own.
+  - The limit of log lines is per target.
 - **v0.2.0** (2026-12-30)
   - New targets `NETFILTER` (nftables) and `TC` (traffic control), for
     CVE-2026-161715, CVE-2026-157833 and CVE-2026-157714. After an update they are
@@ -36,12 +43,19 @@ targets. v0.1.0 does not have `netfilter=` and `tc=` there.
 |---|---|---|
 | `perf` | `perf_event_open()` | everyone except root on the host |
 | `userns` | creating a user namespace | processes in a container |
-| `module` | autoloading a kernel module | processes in a container |
+| `module` | autoloading a kernel module | everyone except root on the host |
 | `netfilter` | messages of `nft`, `iptables-nft` and `conntrack` to the kernel | everyone except root on the host |
 | `tc` | changing traffic control (`tc`) | everyone except root on the host |
 | `pin` (prototype, not released) | pinning too many pages of memory; the program is killed | everyone, root on the host included |
+| `sockopt` (prototype) | socket options: zero copy, `SO_CNX_ADVICE`, filters for `SO_REUSEPORT`, `SO_REUSEPORT` for UDP, multicast routing | everyone except root on the host; services on the host with `CAP_NET_BIND_SERVICE`, such as `named`, may share UDP ports |
+| `mptcp` (prototype) | opening an MPTCP socket | everyone except root on the host |
+| `ipsec` (prototype) | IPsec (xfrm) settings | everyone except root on the host |
+| `ipv6` (prototype) | IPv6 sockets and routes | whoever is in a user namespace of its own |
+| `gro` (prototype) | `ethtool`, and sending through `tun` in NAPI mode | whoever is in a user namespace of its own |
+| `chroot` (prototype) | entering a user namespace from a chroot | everyone without `CAP_SYS_CHROOT` |
 
-"Container" means a process in a PID namespace of its own.
+"Container" means a process in a PID namespace of its own. Root on the host that enters
+a user namespace of its own counts as a user.
 
 ### The target `pin` (prototype)
 
@@ -66,6 +80,32 @@ A large direct read is not one such call: the kernel splits it into calls of up 
   XDP sockets or `io_uring` with large buffers.
 - Run it on `watch` first. When lsm-guard stops, it logs the most seen: `pin-peak`
   (all pages) and `pin-call-peak` (one call).
+
+### The other prototype targets
+
+Meant for hosts where user namespaces have to stay, because of rootless podman for
+example. **Where nothing needs them, `user.max_user_namespaces=0` covers more, without
+lsm-guard.** No exploit was run; that an operation is refused was tested.
+
+| Target | CVEs |
+|---|---|
+| `sockopt` | CVE-2026-143210, 143203, 143219, 146253, 157841, 143272 |
+| `ipv6` | CVE-2026-143272, 143348 |
+| `ipsec` | CVE-2026-146151, 146153 |
+| `gro`, `module` | CVE-2026-161656, 143201, 143136, 143137: only from inside a namespace. Against packets from outside, turn GRO off on the network card |
+| `module` | CVE-2026-143217 (ipvlan), 143534 (sctp), if the module is not loaded yet |
+| `mptcp` | CVE-2026-146163, 143148 |
+| `chroot` | CVE-2026-146170 |
+
+- **Rootless podman needs tun loaded before lsm-guard starts**, with `MODULE=block` or
+  `GRO=block`: put `tun` in a file in `/etc/modules-load.d`. Otherwise its default
+  network fails. Its containers have no IPv6 with `IPV6=block`.
+- `podman build` needs `--network=pasta`, `host` or `none` with `NETFILTER=block`. Do not
+  use `--isolation=chroot`: lsm-guard does not see a container there.
+- A container that was given `CAP_NET_ADMIN` by rootful podman is not in a user namespace
+  of its own, so `ipv6` and `gro` do not apply to it.
+- `chroot` closes only this one way out. A chroot does not hold against programs of the
+  same user outside of it: give what runs in a chroot a user of its own.
 
 ## CVEs it is meant for
 
@@ -368,6 +408,7 @@ make set PERF=block       # then decide, one target at a time
 make set PERF=watch       # and back
 make set MAILTO=you@example.com   # optional, see Mail
 make mailtest             # send a test mail
+make off                  # stop, and allow everything again
 make uninstall
 ```
 
@@ -404,8 +445,8 @@ To update, with the tag of the version you want:
 git fetch --tags origin && git checkout v0.2.0 && make clean install
 ```
 
-The settings are kept, and new targets start on `watch`. For the few seconds of the
-restart nothing is refused. If the binary
+The settings are kept, and new targets start on `watch`. Coming from v0.2.0 or older,
+nothing is refused for the few seconds of the restart. If the binary
 was built elsewhere, leave out `clean`, which would delete it: copy the new
 binary, then `make install`.
 
@@ -416,8 +457,10 @@ built on Rocky Linux 10.
 
 ## Limits
 
-- It protects only while the service runs. If it stops, everything is allowed
-  again. With `MAILTO` set, a mail is sent when it cannot start.
+- While the service is stopped, the programs go on refusing, but nothing is logged or
+  mailed. With `MAILTO` set, a mail is sent when it cannot start. `make off` really
+  turns it off, within about a second.
+- After a reboot they are in place only once the service has started.
 - It starts before the network is up, and so before containers and logins. If it
   cannot start, they are started without it.
 - It is not a fix. Bugs that need none of these targets are not affected,
@@ -426,8 +469,8 @@ built on Rocky Linux 10.
   is not attributed to the container.
 - A container that shares the host's PID namespace counts as the host.
 - `host=` and `comm=` in the log are chosen by the caller. Do not trust them.
-- At most 50 hits a second are logged, for the whole host; the rest are only
-  counted. One container causing many can hide those of others.
+- At most 20 hits a second are logged for each target, for the whole host; the rest are
+  only counted. Who causes many can hide hits of others on the same target.
 
 Developed with the help of an AI assistant (Claude). Use it at your own risk.
 

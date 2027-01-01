@@ -90,6 +90,7 @@ test:
 off:
 	systemctl stop lsm-guard.service
 	$(LIB)/lsm-guard release
+	@sleep 1	# the kernel lets go of them a little later
 
 uninstall:
 	-systemctl disable --now lsm-guard.service
