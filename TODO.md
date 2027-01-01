@@ -7,12 +7,11 @@ hours, and nobody but the author has reviewed them.
 
 1. **Does it work without changing any configuration**, such as `nginx.conf`? IPv6 in
    particular.
-   - Meant to: `IPV6` only looks at processes in a user namespace of their own, so an
-     nginx with `listen [::]:443`, on the host or in a container of rootful podman,
-     should not notice it. **This has not been tried.**
-   - To try, with every target on `block`: nginx and httpd with `listen [::]`, on the host,
-     in a rootful and in a rootless container (there IPv6 sockets are refused, so nginx
-     is expected to fail); PHP, MariaDB, postfix and named with their default settings.
+   - Tried with every target on `block`: nginx with `listen [::]` on the host, in a rootful
+     and in a rootless container. `IPV6` refused all IPv6 sockets at first, and nginx did
+     not start in the rootless one; now it refuses only raw ones.
+   - To try: images as they come from a registry, httpd, PHP and MariaDB in a rootless
+     container, and `ping` there.
    - Found so far: `named` did not start, because it shares UDP ports
      (`SO_REUSEPORT`). Services on the host with `CAP_NET_BIND_SERVICE` are exempt now.
      A name server or a QUIC server in a container is still refused.

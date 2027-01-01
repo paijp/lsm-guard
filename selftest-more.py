@@ -94,6 +94,7 @@ what = {
     "mptcp": lambda: socket.socket(socket.AF_INET, socket.SOCK_STREAM, 262),
     "ipsec": lambda: netlink(6, 0x1d, b"\0" * 4),              # how many states are there?
     "ipv6": lambda: socket.socket(socket.AF_INET6, socket.SOCK_DGRAM),
+    "raw6": lambda: socket.socket(socket.AF_INET6, socket.SOCK_RAW, 58),
     "route6": lambda: netlink(0, 25, R),
     "route4": lambda: netlink(0, 25, b"\2" + R[1:]),
     "ethtool": ethtool,
