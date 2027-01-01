@@ -14,9 +14,9 @@ def reuseport_filter():
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     s.setsockopt(1, 51, struct.pack("HxxxxxxP", 1, ctypes.addressof(code)))
 
-def netlink(proto, kind, body):
+def netlink(proto, kind, body, flags=1):
     s = socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, proto)
-    s.send(struct.pack("IHHII", 16 + len(body), kind, 1, 1, 0) + body)
+    s.send(struct.pack("IHHII", 16 + len(body), kind, flags, 1, 0) + body)
     return s
 
 def genl_id(name):
@@ -86,7 +86,7 @@ def enter(jail):            # nobody enters a user namespace of its own, perhaps
     check(libc.setns(fd, NEWUSER))
 
 def route_message(body):    # and its answer
-    a = struct.unpack("i", netlink(0, 16, body).recv(8192)[16:20])[0]
+    a = struct.unpack("i", netlink(0, 16, body, 5).recv(8192)[16:20])[0]
     if a:
         raise OSError(-a, os.strerror(-a))
 
@@ -148,5 +148,5 @@ except OSError as e:
         sys.exit(13)
     # these requests are not complete: the error that comes from behind the check
     behind = {"zerocopy-receive": 22, "reuseport-filter": 22, "ulp": 2, "route6-ioctl": 3,
-              "anycast": 99, "link": 95, "link-ioctl": 19, "tun": 5, "tun-napi": 5}
+              "anycast": 99, "link": 19, "link-ioctl": 19, "tun": 5, "tun-napi": 5}
     sys.exit(0 if behind.get(sys.argv[1]) == e.errno else 100)

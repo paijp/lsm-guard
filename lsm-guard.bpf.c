@@ -493,6 +493,7 @@ static __always_inline int makes_link(struct sk_buff *skb)
 			attr = data + 32;
 			room = h.nlmsg_len > 32 ? h.nlmsg_len - 32 : 0;
 			for (k = 0; k < 64 && room >= sizeof(a); k++) {
+				barrier_var(k);	/* so that the verifier sees the loop end */
 				if (bpf_probe_read_kernel(&a, sizeof(a), attr))
 					return 1;
 				if (a.nla_len < sizeof(a) || a.nla_len > room)
